@@ -43,10 +43,21 @@ namespace OdinFlashStudio.Core
         private readonly ConcurrentDictionary<string, RememberedPhoneIdentity> _locationMemory =
             new(StringComparer.OrdinalIgnoreCase);
 
+        private static string MemoryFilePath =>
+            System.IO.Path.Combine(AppContext.BaseDirectory, "usb_port_memory.json");
+
+        public UsbTopologyScanner()
+        {
+            LoadMemoryFromDisk();
+        }
+
         public void RememberDeviceAtLocation(string locationPath, string serial, string model, string product, string codename)
         {
             if (string.IsNullOrWhiteSpace(locationPath) || string.IsNullOrWhiteSpace(serial))
                 return;
+
+            bool changed = !_locationMemory.TryGetValue(locationPath, out var old) ||
+                           !string.Equals(old.Serial, serial, StringComparison.OrdinalIgnoreCase);
 
             _locationMemory[locationPath] = new RememberedPhoneIdentity
             {
@@ -56,6 +67,39 @@ namespace OdinFlashStudio.Core
                 DeviceCodename = codename,
                 LastSeenUtc = DateTime.UtcNow
             };
+
+            if (changed)
+                SaveMemoryToDisk();
+        }
+
+        private void LoadMemoryFromDisk()
+        {
+            try
+            {
+                if (!System.IO.File.Exists(MemoryFilePath)) return;
+                string json = System.IO.File.ReadAllText(MemoryFilePath);
+                var dict = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, RememberedPhoneIdentity>>(json);
+                if (dict != null)
+                {
+                    foreach (var kv in dict)
+                        _locationMemory[kv.Key] = kv.Value;
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private void SaveMemoryToDisk()
+        {
+            try
+            {
+                string json = System.Text.Json.JsonSerializer.Serialize(_locationMemory);
+                System.IO.File.WriteAllText(MemoryFilePath, json);
+            }
+            catch
+            {
+            }
         }
 
         public RememberedPhoneIdentity? TryRecallByLocation(string locationPath)

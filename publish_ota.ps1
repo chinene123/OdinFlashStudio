@@ -32,9 +32,11 @@ if (Test-Path $releaseDir) {
 dotnet publish "$csprojPath" -c Release -r win-x64 --self-contained false -p:DebugType=None -p:DebugSymbols=false -o "$releaseDir"
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish thất bại!" }
 
-# Dọn thư mục tạm OdinRuntime trước khi đóng gói ZIP
+# Dọn thư mục tạm OdinRuntime và cache cổng USB cục bộ trước khi đóng gói ZIP
 $runtimeTmp = Join-Path $releaseDir "OdinRuntime"
 if (Test-Path $runtimeTmp) { Remove-Item $runtimeTmp -Recurse -Force }
+$usbMemTmp = Join-Path $releaseDir "usb_port_memory.json"
+if (Test-Path $usbMemTmp) { Remove-Item $usbMemTmp -Force }
 
 Write-Host "=== [3/5] Đóng gói OdinFlashStudio-win-x64.zip & tính SHA-256 ===" -ForegroundColor Cyan
 $distDir = Join-Path $PSScriptRoot "dist_ota"

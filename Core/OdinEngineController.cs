@@ -90,14 +90,15 @@ namespace OdinFlashStudio.Core
             string runtimeDir = Path.Combine(AppContext.BaseDirectory, "OdinRuntime");
             Directory.CreateDirectory(runtimeDir);
 
-            // Terminate any leftover Odin3_Isolated.exe instance before writing binaries
-            KillExistingIsolatedProcesses();
+            // Terminate any leftover isolated Odin3 instance before writing binaries
+            KillExistingIsolatedProcesses(runtimeDir);
 
-            // 1. Patch Odin3 v3.14.1.exe (HKLM 0x80000002 -> HKCU 0x80000001) idempotently
+            // 1. Patch Odin3 v3.14.1.exe (HKLM 0x80000002 -> HKCU 0x80000001) idempotently.
+            // IMPORTANT: Keep exact filename "Odin3 v3.14.1.exe" because Odin splits module name at ' ' to locate "Odin3.ini"!
             byte[] exeBytes = File.ReadAllBytes(Path.Combine(srcDir, "Odin3 v3.14.1.exe"));
             PatchHklmToHkcuIdempotent(exeBytes, new byte[] { 0x68, 0x70, 0xC6, 0x62, 0x00, 0x68, 0x02, 0x00, 0x00, 0x80 }, 6, "Odin3.exe #1");
             PatchHklmToHkcuIdempotent(exeBytes, new byte[] { 0x68, 0x3C, 0xC7, 0x62, 0x00, 0x68, 0x02, 0x00, 0x00, 0x80 }, 6, "Odin3.exe #2");
-            string outExe = Path.Combine(runtimeDir, "Odin3_Isolated.exe");
+            string outExe = Path.Combine(runtimeDir, "Odin3 v3.14.1.exe");
             File.WriteAllBytes(outExe, exeBytes);
 
             // 2. Patch SS_DL.dll (HKLM 0x80000002 -> HKCU 0x80000001) idempotently
@@ -105,10 +106,10 @@ namespace OdinFlashStudio.Core
             PatchHklmToHkcuIdempotent(dllBytes, new byte[] { 0x68, 0xF0, 0x13, 0x20, 0x10, 0x68, 0x02, 0x00, 0x00, 0x80 }, 6, "SS_DL.dll");
             File.WriteAllBytes(Path.Combine(runtimeDir, "SS_DL.dll"), dllBytes);
 
-            // 3. Generate clean Odin3.ini matching user options
+            // 3. Generate clean Odin3.ini matching original format & user options (no BOM)
             string iniContent =
                 "[Option]\r\n" +
-                "Title=OdinFlashStudio\r\n" +
+                "Title=odin\r\n" +
                 "FactoryResetTime=1\r\n" +
                 "OptionEnable=1\r\n" +
                 "Warning=0\r\n\r\n" +
@@ -224,21 +225,31 @@ namespace OdinFlashStudio.Core
                     };
 
                     _activeOdinProcess = Process.Start(psi)
-                        ?? throw new InvalidOperationException("Không thể khởi chạy Odin3_Isolated.exe!");
+                        ?? throw new InvalidOperationException("Không thể khởi chạy Odin3 v3.14.1.exe!");
 
-                    // Wait for Odin3 main dialog window (#32770)
+                    // Wait strictly for Odin3 main dialog window containing Start button (CID_BTN_START = 1028),
+                    // while dismissing any auxiliary startup #32770 warning popup if present.
                     IntPtr mainHwnd = IntPtr.Zero;
-                    for (int attempt = 0; attempt < 30; attempt++)
+                    for (int attempt = 0; attempt < 35; attempt++)
                     {
                         ct.ThrowIfCancellationRequested();
                         await Task.Delay(250, ct);
                         foreach (var w in GetProcessTopWindows(_activeOdinProcess.Id))
                         {
-                            if (w.Title.Contains("Odin", StringComparison.OrdinalIgnoreCase) ||
-                                GetChildById(w.Hwnd, CID_BTN_START) != IntPtr.Zero)
+                            if (w.ClassName == "#32770")
                             {
-                                mainHwnd = w.Hwnd;
-                                break;
+                                if (GetChildById(w.Hwnd, CID_BTN_START) != IntPtr.Zero)
+                                {
+                                    mainHwnd = w.Hwnd;
+                                }
+                                else
+                                {
+                                    // Dismiss modal startup info/warning box (IDOK=1 or IDCANCEL=2)
+                                    IntPtr btnOk = GetChildById(w.Hwnd, 1);
+                                    if (btnOk == IntPtr.Zero) btnOk = GetChildById(w.Hwnd, 2);
+                                    if (btnOk != IntPtr.Zero)
+                                        PostMessageW(btnOk, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+                                }
                             }
                         }
                         if (mainHwnd != IntPtr.Zero)
@@ -251,14 +262,22 @@ namespace OdinFlashStudio.Core
                     _activeMainHwnd = mainHwnd;
                     SetNativeWindowVisibility(req.ShowNativeOdinWindow);
 
-                    await Task.Delay(350, ct);
+                    // Poll up to 4 seconds until Odin3 populates all isolated ID:COM slots
+                    List<OdinSlotStatus> detectedSlots = new();
+                    List<string> activeOdinComs = new();
+                    for (int poll = 0; poll < 12; poll++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        await Task.Delay(300, ct);
+                        detectedSlots = ReadOdinSlotStatuses(mainHwnd, Math.Max(8, targetComs.Count));
+                        activeOdinComs = detectedSlots
+                            .Where(s => !string.IsNullOrWhiteSpace(s.ComLabel))
+                            .Select(s => s.ComLabel)
+                            .ToList();
 
-                    // Verify Odin3 ID:COM slots match ONLY our isolated targetComs!
-                    var detectedSlots = ReadOdinSlotStatuses(mainHwnd, Math.Max(8, targetComs.Count));
-                    var activeOdinComs = detectedSlots
-                        .Where(s => !string.IsNullOrWhiteSpace(s.ComLabel))
-                        .Select(s => s.ComLabel)
-                        .ToList();
+                        if (activeOdinComs.Count >= targetComs.Count)
+                            break;
+                    }
 
                     onSlotsUpdated(detectedSlots);
                     onLog($"🔌 Odin3 ID:COM nhận diện: {(activeOdinComs.Count > 0 ? string.Join(" | ", activeOdinComs) : "(trống)")}");
@@ -591,12 +610,32 @@ namespace OdinFlashStudio.Core
             }
         }
 
-        private static void KillExistingIsolatedProcesses()
+        private static void KillExistingIsolatedProcesses(string runtimeDir)
         {
-            foreach (var p in Process.GetProcessesByName("Odin3_Isolated"))
+            foreach (string procName in new[] { "Odin3_Isolated", "Odin3 v3.14.1" })
             {
-                try { p.Kill(entireProcessTree: true); p.WaitForExit(1500); } catch { }
-                finally { p.Dispose(); }
+                foreach (var p in Process.GetProcessesByName(procName))
+                {
+                    try
+                    {
+                        string? modPath = null;
+                        try { modPath = p.MainModule?.FileName; } catch { }
+                        if (modPath == null ||
+                            modPath.StartsWith(runtimeDir, StringComparison.OrdinalIgnoreCase) ||
+                            procName == "Odin3_Isolated")
+                        {
+                            p.Kill(entireProcessTree: true);
+                            p.WaitForExit(1500);
+                        }
+                    }
+                    catch
+                    {
+                    }
+                    finally
+                    {
+                        p.Dispose();
+                    }
+                }
             }
         }
 

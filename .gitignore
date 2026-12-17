@@ -9,4 +9,5 @@ dist_ota/
 *.pdb
 selftest_report.txt
 ota_test_report.txt
+usb_port_memory.json
 *.zip

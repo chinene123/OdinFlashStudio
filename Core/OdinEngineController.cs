@@ -480,8 +480,10 @@ namespace OdinFlashStudio.Core
                             };
                         }
 
-                        // Real-Time USB Bulk Stall Watchdog: 0 bytes written and no log progress for 50 seconds
-                        if ((DateTime.UtcNow - lastActivityUtc).TotalSeconds >= 50)
+                        // Real-Time USB Bulk Stall Watchdog:
+                        // IMPORTANT: Galaxy A51 SBOOT pauses USB RX for ~60-110s right after the first super.img chunk while erasing the 6.84 GB UFS super partition!
+                        // Therefore, only trigger stall recovery after 240 seconds (4 full minutes) of 0 bytes written.
+                        if ((DateTime.UtcNow - lastActivityUtc).TotalSeconds >= 240)
                         {
                             var stalledList = targetComs.Where(c => !succeededComs.Contains(c)).ToList();
                             foreach (var kv in slotIndexToCom)
@@ -499,7 +501,7 @@ namespace OdinFlashStudio.Core
                             onSlotsUpdated(stalledSlots);
 
                             string stallMsg =
-                                $"⚠️ WATCHDOG USB: Phát hiện nghẽn/treo truyền tải (0 MB/s suốt 50 giây) tại cổng [{string.Join(", ", stalledList)}]! " +
+                                $"⚠️ WATCHDOG USB: Phát hiện treo cứng truyền tải (0 MB/s suốt 4 phút) tại cổng [{string.Join(", ", stalledList)}]! " +
                                 $"Đã hoàn tất trước đó: {(succeededComs.Count > 0 ? string.Join(", ", succeededComs) : "0 máy")}. Tự động giải phóng phiên Odin bị kẹt.";
                             onLog(stallMsg);
 

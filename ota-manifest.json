@@ -1,10 +1,10 @@
 ﻿{
-    "version":  "1.0.2",
-    "title":  "OdinFlashStudio v1.0.2",
-    "publishedAt":  "2026-12-18 06:02",
-    "downloadUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/download/v1.0.2/OdinFlashStudio-win-x64.zip",
-    "releasePageUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/tag/v1.0.2",
-    "sizeBytes":  2740389,
-    "sha256":  "2728fb41c8ed5a3313a7088ddff6ab5d5d523c5431f6fcb4f4cf7c28de5a753b",
-    "changelog":  "Bổ sung nạp cuốn chiếu tự động đảo chéo Sub-Hub (mặc định 2 máy/đợt chống nghẽn cáp USB 2.0 trên Box 20 cổng), thêm Watchdog tự phát hiện \u0026 giải phóng cổng USB bị kẹt Bulk I/O, và hiển thị trực tiếp tên phân vùng/PASS!/TREO USB! trên từng khe SLOT."
+    "version":  "1.0.3",
+    "title":  "OdinFlashStudio v1.0.3",
+    "publishedAt":  "2026-12-18 06:25",
+    "downloadUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/download/v1.0.3/OdinFlashStudio-win-x64.zip",
+    "releasePageUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/tag/v1.0.3",
+    "sizeBytes":  2740385,
+    "sha256":  "ad20ff2253095fe83a4779a2c8260624f8efd4585f3cb274cfd5a17c75cf10fb",
+    "changelog":  "Tăng ngưỡng Watchdog từ 50s lên 240s (4 phút): tránh ngắt nhầm lúc Samsung A51 tạm dừng nhận USB ~65-90s để xóa phân vùng UFS super 6.84GB ở đầu giai đoạn nạp super.img."
 }

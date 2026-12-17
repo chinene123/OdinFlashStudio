@@ -1,10 +1,10 @@
 ﻿{
-    "version":  "1.0.1",
-    "title":  "OdinFlashStudio v1.0.1",
-    "publishedAt":  "2026-12-18 05:14",
-    "downloadUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/download/v1.0.1/OdinFlashStudio-win-x64.zip",
-    "releasePageUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/tag/v1.0.1",
-    "sizeBytes":  2735988,
-    "sha256":  "64e8e5e1b3b0acb7b36f30ed8c2cedfe2d6400fbdb04fde08bb6ce7822f581be",
-    "changelog":  "Sửa lỗi OdinRuntime không đọc được Odin3.ini khi đổi tên file .exe khiến ID:COM bị trống, bổ sung tự đóng popup khởi động và lưu bộ nhớ ánh xạ cổng USB vật lý qua các lần mở lại app."
+    "version":  "1.0.2",
+    "title":  "OdinFlashStudio v1.0.2",
+    "publishedAt":  "2026-12-18 06:02",
+    "downloadUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/download/v1.0.2/OdinFlashStudio-win-x64.zip",
+    "releasePageUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/tag/v1.0.2",
+    "sizeBytes":  2740389,
+    "sha256":  "2728fb41c8ed5a3313a7088ddff6ab5d5d523c5431f6fcb4f4cf7c28de5a753b",
+    "changelog":  "Bổ sung nạp cuốn chiếu tự động đảo chéo Sub-Hub (mặc định 2 máy/đợt chống nghẽn cáp USB 2.0 trên Box 20 cổng), thêm Watchdog tự phát hiện \u0026 giải phóng cổng USB bị kẹt Bulk I/O, và hiển thị trực tiếp tên phân vùng/PASS!/TREO USB! trên từng khe SLOT."
 }

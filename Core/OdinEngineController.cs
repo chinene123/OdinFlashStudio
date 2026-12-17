@@ -14,8 +14,11 @@ namespace OdinFlashStudio.Core
     public sealed class OdinFlashResult
     {
         public bool Success { get; set; }
+        public bool StalledByUsbTimeout { get; set; }
         public string Summary { get; set; } = "";
         public string FullLog { get; set; } = "";
+        public List<string> SucceededComPorts { get; set; } = new();
+        public List<string> FailedOrStalledComPorts { get; set; } = new();
     }
 
     /// <summary>
@@ -341,10 +344,25 @@ namespace OdinFlashStudio.Core
 
                     IntPtr logHwnd = GetChildById(mainHwnd, CID_LOG_RICHEDIT);
                     var seenLines = new HashSet<string>(StringComparer.Ordinal);
-                    string latestLog = "";
+                    var logSlotStages = new Dictionary<int, string>();
+                    var slotIndexToCom = new Dictionary<int, string>();
+                    var succeededComs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var failedComs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                    // Monitor flashing progress up to 15 minutes (for large multi-GB super.img.lz4)
-                    DateTime deadline = DateTime.UtcNow.AddMinutes(15);
+                    for (int idx = 0; idx < detectedSlots.Count; idx++)
+                    {
+                        var mSlotCom = System.Text.RegularExpressions.Regex.Match(detectedSlots[idx].ComLabel, @"COM\d+", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                        if (mSlotCom.Success)
+                            slotIndexToCom[idx] = mSlotCom.Value.ToUpperInvariant();
+                    }
+
+                    string latestLog = "";
+                    ulong lastWriteBytes = GetProcessWriteBytes(_activeOdinProcess);
+                    DateTime lastActivityUtc = DateTime.UtcNow;
+                    var idLineRegex = new System.Text.RegularExpressions.Regex(@"^<ID:(\d+)/(\d+)>\s*(.+)$");
+
+                    // Monitor flashing progress up to 18 minutes (with 50s real-time USB I/O stall watchdog)
+                    DateTime deadline = DateTime.UtcNow.AddMinutes(18);
                     while (DateTime.UtcNow < deadline)
                     {
                         ct.ThrowIfCancellationRequested();
@@ -353,8 +371,12 @@ namespace OdinFlashStudio.Core
                         if (_activeOdinProcess.HasExited)
                             throw new InvalidOperationException("Tiến trình Odin3 đã đóng bất ngờ trước khi hoàn tất!");
 
-                        var slots = ReadOdinSlotStatuses(mainHwnd, 8);
-                        onSlotsUpdated(slots);
+                        ulong curWriteBytes = GetProcessWriteBytes(_activeOdinProcess);
+                        if (curWriteBytes > lastWriteBytes)
+                        {
+                            lastWriteBytes = curWriteBytes;
+                            lastActivityUtc = DateTime.UtcNow;
+                        }
 
                         latestLog = logHwnd != IntPtr.Zero ? GetControlText(logHwnd) : "";
                         foreach (string rawLn in latestLog.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
@@ -362,16 +384,78 @@ namespace OdinFlashStudio.Core
                             string ln = rawLn.Trim();
                             if (ln.Length > 0 && seenLines.Add(ln))
                             {
+                                lastActivityUtc = DateTime.UtcNow;
                                 onLog($"[ODIN] {ln}");
+
+                                var mId = idLineRegex.Match(ln);
+                                if (mId.Success && int.TryParse(mId.Groups[1].Value, out int sIdx))
+                                {
+                                    string comName = "COM" + mId.Groups[2].Value;
+                                    slotIndexToCom[sIdx] = comName;
+                                    string detail = mId.Groups[3].Value.Trim();
+
+                                    if (detail.Contains("RES OK", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        logSlotStages[sIdx] = "PASS!";
+                                        succeededComs.Add(comName);
+                                    }
+                                    else if (detail.Contains("FAIL", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        logSlotStages[sIdx] = "FAIL!";
+                                        failedComs.Add(comName);
+                                    }
+                                    else if (detail.EndsWith(".img", StringComparison.OrdinalIgnoreCase) ||
+                                             detail.EndsWith(".bin", StringComparison.OrdinalIgnoreCase) ||
+                                             detail.EndsWith(".lz4", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        logSlotStages[sIdx] = detail.ToUpperInvariant();
+                                    }
+                                    else if (detail.Contains("SetupConnection", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        logSlotStages[sIdx] = "HANDSHAKE";
+                                    }
+                                    else if (detail.Contains("Get PIT", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        logSlotStages[sIdx] = "READ PIT";
+                                    }
+                                }
                             }
                         }
 
+                        var slots = ReadOdinSlotStatuses(mainHwnd, 8);
+                        foreach (var st in slots)
+                        {
+                            if (logSlotStages.TryGetValue(st.SlotIndex, out string? parsedStage) &&
+                                (string.IsNullOrWhiteSpace(st.StageText) ||
+                                 parsedStage is "PASS!" or "FAIL!" ||
+                                 parsedStage.EndsWith(".IMG", StringComparison.Ordinal) ||
+                                 parsedStage.EndsWith(".LZ4", StringComparison.Ordinal)))
+                            {
+                                st.StageText = parsedStage;
+                                if (parsedStage == "PASS!") st.ProgressPercent = 100;
+                            }
+                        }
+                        onSlotsUpdated(slots);
+
                         if (latestLog.Contains("All threads completed", StringComparison.OrdinalIgnoreCase))
                         {
-                            // Refresh final slot badges (PASS! / RESET! / FAIL!)
-                            await Task.Delay(600, ct);
+                            await Task.Delay(500, ct);
                             var finalSlots = ReadOdinSlotStatuses(mainHwnd, 8);
+                            foreach (var st in finalSlots)
+                            {
+                                if (logSlotStages.TryGetValue(st.SlotIndex, out string? parsedStage))
+                                {
+                                    st.StageText = parsedStage;
+                                    if (parsedStage == "PASS!") st.ProgressPercent = 100;
+                                }
+                            }
                             onSlotsUpdated(finalSlots);
+
+                            foreach (string tc in targetComs)
+                            {
+                                if (!succeededComs.Contains(tc))
+                                    failedComs.Add(tc);
+                            }
 
                             bool anyFailSlot = finalSlots.Any(s =>
                                 s.StageText.Contains("FAIL", StringComparison.OrdinalIgnoreCase));
@@ -379,23 +463,59 @@ namespace OdinFlashStudio.Core
                             bool hasFailedCount = !latestLog.Contains("failed 0", StringComparison.OrdinalIgnoreCase) &&
                                                   latestLog.Contains("failed ", StringComparison.OrdinalIgnoreCase);
 
-                            bool ok = !anyFailSlot && !zeroSucceeded && !hasFailedCount;
+                            bool ok = !anyFailSlot && !zeroSucceeded && !hasFailedCount && failedComs.Count == 0;
 
                             string summary = ok
-                                ? $"✅ FLASH THÀNH CÔNG ({string.Join(", ", targetComs)})!"
-                                : $"❌ FLASH THẤT BẠI! Kiểm tra chi tiết trong nhật ký Odin.";
+                                ? $"✅ FLASH THÀNH CÔNG ({string.Join(", ", succeededComs.Count > 0 ? succeededComs : targetComs)})!"
+                                : $"⚠️ Hoàn tất: {succeededComs.Count} thành công ({string.Join(", ", succeededComs)}), {failedComs.Count} lỗi ({string.Join(", ", failedComs)}).";
 
                             onLog(summary);
                             return new OdinFlashResult
                             {
                                 Success = ok,
                                 Summary = summary,
-                                FullLog = latestLog
+                                FullLog = latestLog,
+                                SucceededComPorts = succeededComs.ToList(),
+                                FailedOrStalledComPorts = failedComs.ToList()
+                            };
+                        }
+
+                        // Real-Time USB Bulk Stall Watchdog: 0 bytes written and no log progress for 50 seconds
+                        if ((DateTime.UtcNow - lastActivityUtc).TotalSeconds >= 50)
+                        {
+                            var stalledList = targetComs.Where(c => !succeededComs.Contains(c)).ToList();
+                            foreach (var kv in slotIndexToCom)
+                            {
+                                if (!succeededComs.Contains(kv.Value))
+                                    logSlotStages[kv.Key] = "TREO USB!";
+                            }
+
+                            var stalledSlots = ReadOdinSlotStatuses(mainHwnd, 8);
+                            foreach (var st in stalledSlots)
+                            {
+                                if (logSlotStages.TryGetValue(st.SlotIndex, out string? parsedStage))
+                                    st.StageText = parsedStage;
+                            }
+                            onSlotsUpdated(stalledSlots);
+
+                            string stallMsg =
+                                $"⚠️ WATCHDOG USB: Phát hiện nghẽn/treo truyền tải (0 MB/s suốt 50 giây) tại cổng [{string.Join(", ", stalledList)}]! " +
+                                $"Đã hoàn tất trước đó: {(succeededComs.Count > 0 ? string.Join(", ", succeededComs) : "0 máy")}. Tự động giải phóng phiên Odin bị kẹt.";
+                            onLog(stallMsg);
+
+                            return new OdinFlashResult
+                            {
+                                Success = false,
+                                StalledByUsbTimeout = true,
+                                Summary = stallMsg,
+                                FullLog = latestLog,
+                                SucceededComPorts = succeededComs.ToList(),
+                                FailedOrStalledComPorts = stalledList
                             };
                         }
                     }
 
-                    throw new TimeoutException("Quá thời gian chờ (15 phút) khi nạp ROM qua Odin3!");
+                    throw new TimeoutException("Quá thời gian chờ (18 phút) khi nạp ROM qua Odin3!");
                 }
                 finally
                 {
@@ -655,6 +775,33 @@ namespace OdinFlashStudio.Core
         private const uint SWP_NOZORDER = 0x0004;
         private const uint SWP_NOACTIVATE = 0x0010;
         private const uint SWP_SHOWWINDOW = 0x0040;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct IO_COUNTERS
+        {
+            public ulong ReadOperationCount;
+            public ulong WriteOperationCount;
+            public ulong OtherOperationCount;
+            public ulong ReadTransferCount;
+            public ulong WriteTransferCount;
+            public ulong OtherTransferCount;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetProcessIoCounters(IntPtr hProcess, out IO_COUNTERS lpIoCounters);
+
+        private static ulong GetProcessWriteBytes(Process proc)
+        {
+            try
+            {
+                if (!proc.HasExited && GetProcessIoCounters(proc.Handle, out IO_COUNTERS io))
+                    return io.WriteTransferCount;
+            }
+            catch
+            {
+            }
+            return 0;
+        }
 
         private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 

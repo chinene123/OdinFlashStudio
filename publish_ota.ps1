@@ -24,9 +24,15 @@ Set-Content -Path $csprojPath -Value $csproj -Encoding UTF8
 
 Write-Host "=== [2/5] Biên dịch bản Release win-x64 ===" -ForegroundColor Cyan
 $releaseDir = Join-Path $PSScriptRoot "Release"
+$savedUsbMem = $null
+$usbMemFile = Join-Path $releaseDir "usb_port_memory.json"
+if (Test-Path $usbMemFile) {
+    $savedUsbMem = Get-Content $usbMemFile -Raw
+}
 if (Test-Path $releaseDir) {
     Get-Process -Name "OdinFlashStudio" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 400
+    Get-Process -Name "Odin3*" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
     Remove-Item (Join-Path $releaseDir "*") -Recurse -Force -ErrorAction SilentlyContinue
 }
 dotnet publish "$csprojPath" -c Release -r win-x64 --self-contained false -p:DebugType=None -p:DebugSymbols=false -o "$releaseDir"
@@ -45,6 +51,9 @@ $zipPath = Join-Path $distDir "OdinFlashStudio-win-x64.zip"
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 
 Compress-Archive -Path (Join-Path $releaseDir "*") -DestinationPath $zipPath -Force
+if ($savedUsbMem) {
+    Set-Content -Path $usbMemFile -Value $savedUsbMem -Encoding UTF8
+}
 $zipItem = Get-Item $zipPath
 $sha256 = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 Write-Host "  Gói ZIP: $($zipItem.Length) bytes | SHA256: $sha256" -ForegroundColor Green

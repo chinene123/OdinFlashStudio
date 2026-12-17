@@ -66,6 +66,7 @@ namespace OdinFlashStudio.UI
 
         // UI Controls - Right Odin Firmware Slots & Tabs
         private readonly Dictionary<string, FirmwareSlotRow> _fwRows = new(StringComparer.OrdinalIgnoreCase);
+        private ComboBox _cmbMaxConcurrent = null!;
         private Label _lblRomQuickInfo = null!;
         private TabControl _tabRightBottom = null!;
         private RichTextBox _rtbLog = null!;
@@ -617,17 +618,48 @@ namespace OdinFlashStudio.UI
 
             var lblFwHeader = new Label
             {
-                Text = "2. GÓI ROM ODIN (.TAR / .TAR.MD5)",
+                Text = "2. GÓI ROM ODIN (.TAR)",
                 Font = new Font("Segoe UI", 10f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(125, 211, 252),
                 AutoSize = true,
-                Location = new Point(0, 2)
+                Location = new Point(0, 3)
             };
 
-            var btnLoadExample = MakeFlatButton("⭐ Nạp ROM Ví Dụ (Shi 2.0.0 A51)", new Size(235, 27), Color.FromArgb(30, 64, 175));
+            var lblWave = new Label
+            {
+                Text = "Luồng:",
+                AutoSize = true,
+                ForeColor = Color.FromArgb(253, 224, 71),
+                Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Location = new Point(pnlFiles.Width - 382, 5)
+            };
+
+            _cmbMaxConcurrent = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = BgInput,
+                ForeColor = TextPrimary,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                Size = new Size(148, 25),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Location = new Point(pnlFiles.Width - 332, 1)
+            };
+            _cmbMaxConcurrent.Items.AddRange(new object[]
+            {
+                "1 máy / đợt",
+                "2 máy / đợt (Box Hub)",
+                "3 máy / đợt",
+                "4 máy / đợt",
+                "5 máy / đợt",
+                "8 máy / đợt"
+            });
+            _cmbMaxConcurrent.SelectedIndex = 1; // Default: 2 máy / đợt (tối ưu cho Box 20 cổng dùng chung 1 cáp USB 2.0)
+
+            var btnLoadExample = MakeFlatButton("⭐ ROM Ví Dụ (Shi 2.0.0)", new Size(176, 27), Color.FromArgb(30, 64, 175));
             btnLoadExample.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
             btnLoadExample.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnLoadExample.Location = new Point(pnlFiles.Width - 238, 0);
+            btnLoadExample.Location = new Point(pnlFiles.Width - 178, 0);
             btnLoadExample.Click += (_, _) =>
             {
                 if (File.Exists(DefaultExampleRomPath))
@@ -717,6 +749,8 @@ namespace OdinFlashStudio.UI
             };
 
             pnlFiles.Controls.Add(lblFwHeader);
+            pnlFiles.Controls.Add(lblWave);
+            pnlFiles.Controls.Add(_cmbMaxConcurrent);
             pnlFiles.Controls.Add(btnLoadExample);
             pnlFiles.Controls.Add(tblFw);
             pnlFiles.Controls.Add(_lblRomQuickInfo);
@@ -1591,52 +1625,40 @@ namespace OdinFlashStudio.UI
                 return;
             }
 
-            // 2. Validate selected devices
-            var selectedDevices = GetCheckedOrHighlightedDevices();
+            // 2. Validate selected devices (Unlimited total selection — automatically scheduled in safe rolling waves!)
+            var selectedDevices = GetCheckedOrHighlightedDevices()
+                .Where(d => d.IsInDownloadMode || d.CanSendAdbRebootDownload)
+                .ToList();
+
             if (selectedDevices.Count == 0)
             {
                 MessageBox.Show(
-                    "Vui lòng tích chọn thiết bị cần flash trong bảng '1. CHỌN THIẾT BỊ KẾT NỐI'!\n\n" +
+                    "Vui lòng tích chọn thiết bị cần flash (ở chế độ Download Mode hoặc ADB) trong bảng bên trái!\n\n" +
                     "(Cơ chế khóa cô lập cổng COM yêu cầu bạn chọn rõ máy muốn nạp để bảo vệ tuyệt đối các máy khác đang cắm chung Hub.)",
-                    "Chưa chọn thiết bị",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning);
-                return;
-            }
-
-            if (selectedDevices.Count > 8)
-            {
-                MessageBox.Show(
-                    $"Bạn đang chọn {selectedDevices.Count} máy. Để đảm bảo băng thông USB ổn định nhất với gói super.img.lz4 lớn, vui lòng chọn tối đa 8 máy mỗi lượt flash!",
-                    "Giới hạn 8 cổng đồng thời",
+                    "Chưa chọn thiết bị hợp lệ",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
                 return;
             }
 
             var dlDevices = selectedDevices.Where(d => d.IsInDownloadMode).ToList();
-            var adbDevicesToConvert = selectedDevices.Where(d => d.CanSendAdbRebootDownload).ToList();
+            var adbDevicesToConvert = selectedDevices.Where(d => !d.IsInDownloadMode && d.CanSendAdbRebootDownload).ToList();
 
-            if (dlDevices.Count == 0 && adbDevicesToConvert.Count == 0)
+            if (adbDevicesToConvert.Count > 0 && !_chkAutoRebootAdbBeforeStart.Checked)
             {
                 MessageBox.Show(
-                    "Thiết bị đã chọn không ở Download Mode và cũng không sẵn sàng nhận lệnh ADB!",
-                    "Thiết bị chưa sẵn sàng",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning);
-                return;
-            }
-
-            if (dlDevices.Count == 0 && adbDevicesToConvert.Count > 0 && !_chkAutoRebootAdbBeforeStart.Checked)
-            {
-                MessageBox.Show(
-                    "Thiết bị bạn chọn hiện đang ở chế độ Android (ADB).\n" +
-                    "Hãy bấm nút '⬇️ ĐƯA VỀ DOWNLOAD BOOT' trước (hoặc bật tùy chọn tự chuyển sang Download Boot trong tab Tùy Chọn)!",
+                    $"Có {adbDevicesToConvert.Count} máy bạn chọn hiện đang ở chế độ ADB.\n" +
+                    "Hãy bấm nút '⬇️ DOWNLOAD BOOT' trước (hoặc bật tùy chọn tự chuyển sang Download Boot trong tab Tùy Chọn)!",
                     "Máy chưa ở Download Mode",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
                 return;
             }
+
+            int waveSize = GetSelectedMaxConcurrentWaveSize();
+            // Interleave across physical sub-hubs (Hub 4, Hub 5, Hub 6...) so devices in the same wave sit on different 7-port hub ICs!
+            List<PhoneDeviceInfo> interleavedQueue = InterleaveDevicesAcrossSubHubs(selectedDevices);
+            int totalWaves = (interleavedQueue.Count + waveSize - 1) / waveSize;
 
             // Build confirmation message
             var activeRomLines = new List<string>();
@@ -1646,18 +1668,24 @@ namespace OdinFlashStudio.UI
             if (flashReq.CscPath != null) activeRomLines.Add($"  • [CSC] {Path.GetFileName(flashReq.CscPath)}");
             if (flashReq.UserDataPath != null) activeRomLines.Add($"  • [USERDATA] {Path.GetFileName(flashReq.UserDataPath)}");
 
-            string devLines = string.Join("\n", selectedDevices.Select(d =>
+            string devLines = string.Join("\n", interleavedQueue.Take(12).Select((d, idx) =>
                 d.IsInDownloadMode
-                    ? $"  • {d.Serial} — ĐANG Ở DOWNLOAD MODE [{d.DownloadComPort}] ({d.UsbHubPortLabel})"
-                    : $"  • {d.Serial} ({d.ModelDisplayText}) — Đang ở ADB -> Sẽ tự `adb reboot download` rồi Flash"));
+                    ? $"  • [Đợt {(idx / waveSize) + 1}] {d.Serial} — DOWNLOAD [{d.DownloadComPort}] ({d.UsbHubPortLabel})"
+                    : $"  • [Đợt {(idx / waveSize) + 1}] {d.Serial} ({d.UsbHubPortLabel}) — ADB -> Tự vào Download & Flash"));
+            if (interleavedQueue.Count > 12)
+                devLines += $"\n  ... và {interleavedQueue.Count - 12} máy tiếp theo.";
+
+            string waveInfo = totalWaves > 1
+                ? $"\n⚡ CHẾ ĐỘ CUỐN CHIẾU CHỐNG NGHẼN HUB: Tự chia thành {totalWaves} đợt ({waveSize} máy/đợt, ưu tiên khác Sub-Hub) để không treo gói super.img!"
+                : $"\n⚡ Luồng nạp đồng thời: {Math.Min(waveSize, interleavedQueue.Count)} máy.";
 
             string nandWarn = flashReq.NandErase ? "\n\n⚠️ CẢNH BÁO: Bạn đang tích chọn NAND ERASE!" : "";
 
             var confirm = MessageBox.Show(
                 $"XÁC NHẬN NẠP ROM ODIN CÔ LẬP CỔNG COM:\n\n" +
-                $"📱 Thiết bị mục tiêu ({selectedDevices.Count} máy):\n{devLines}\n\n" +
+                $"📱 Tổng số máy ({interleavedQueue.Count} máy — {totalWaves} đợt):\n{devLines}\n{waveInfo}\n\n" +
                 $"📦 Gói ROM sẽ nạp:\n{string.Join("\n", activeRomLines)}{nandWarn}\n\n" +
-                $"Các máy khác không tích chọn sẽ được CÔ LẬP HOÀN TOÀN. Bắt đầu ngay?",
+                $"Các máy không tích chọn sẽ được CÔ LẬP HOÀN TOÀN. Bắt đầu ngay?",
                 "Xác nhận Flash ROM Odin",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question);
@@ -1669,51 +1697,126 @@ namespace OdinFlashStudio.UI
             SetBusyUiState(true, "FLASHING...");
             _activeJobCts = new CancellationTokenSource();
 
+            var totalSucceeded = new List<string>();
+            var totalFailed = new List<string>();
+
             try
             {
-                var targetComs = dlDevices.Select(d => d.DownloadComPort).ToList();
-
-                // Auto-transition any selected ADB devices to Download Boot first if requested
-                if (adbDevicesToConvert.Count > 0 && _chkAutoRebootAdbBeforeStart.Checked)
+                for (int waveIdx = 0; waveIdx < totalWaves; waveIdx++)
                 {
-                    SetGlobalBanner("REBOOT -> DOWNLOAD...", AccentDownloadAmber);
-                    var newlyEnteredComs = await DispatchAndTrackDownloadBootAsync(adbDevicesToConvert, _activeJobCts.Token);
-                    foreach (string c in newlyEnteredComs)
+                    _activeJobCts.Token.ThrowIfCancellationRequested();
+
+                    var waveDevices = interleavedQueue
+                        .Skip(waveIdx * waveSize)
+                        .Take(waveSize)
+                        .ToList();
+
+                    AppendLog($"==================================================================");
+                    AppendLog($"🚀 BẮT ĐẦU ĐỢT {waveIdx + 1}/{totalWaves} ({waveDevices.Count} máy): " +
+                              string.Join(", ", waveDevices.Select(d => $"{d.Serial} [{d.UsbHubPortLabel}]")));
+
+                    var waveTargetComs = waveDevices
+                        .Where(d => d.IsInDownloadMode && !string.IsNullOrWhiteSpace(d.DownloadComPort))
+                        .Select(d => d.DownloadComPort)
+                        .ToList();
+
+                    var waveAdbToConvert = waveDevices
+                        .Where(d => !d.IsInDownloadMode && d.CanSendAdbRebootDownload)
+                        .ToList();
+
+                    if (waveAdbToConvert.Count > 0 && _chkAutoRebootAdbBeforeStart.Checked)
                     {
-                        if (!targetComs.Contains(c, StringComparer.OrdinalIgnoreCase))
-                            targetComs.Add(c);
+                        SetGlobalBanner($"ĐỢT {waveIdx + 1}/{totalWaves}: DOWNLOAD...", AccentDownloadAmber);
+                        var newlyComs = await DispatchAndTrackDownloadBootAsync(waveAdbToConvert, _activeJobCts.Token);
+                        foreach (string c in newlyComs)
+                        {
+                            if (!waveTargetComs.Contains(c, StringComparer.OrdinalIgnoreCase))
+                                waveTargetComs.Add(c);
+                        }
+                    }
+
+                    if (waveTargetComs.Count == 0)
+                    {
+                        AppendLog($"⚠️ Đợt {waveIdx + 1}/{totalWaves}: Không có cổng COM Download Mode nào lên kịp, chuyển sang đợt kế tiếp.");
+                        totalFailed.AddRange(waveDevices.Select(d => d.Serial));
+                        continue;
+                    }
+
+                    var waveReq = new OdinFlashRequest
+                    {
+                        BlPath = flashReq.BlPath,
+                        ApPath = flashReq.ApPath,
+                        CpPath = flashReq.CpPath,
+                        CscPath = flashReq.CscPath,
+                        UserDataPath = flashReq.UserDataPath,
+                        PitPath = flashReq.PitPath,
+                        AutoReboot = flashReq.AutoReboot,
+                        FResetTime = flashReq.FResetTime,
+                        NandErase = flashReq.NandErase,
+                        RePartition = flashReq.RePartition,
+                        ShowNativeOdinWindow = _chkShowNativeOdin.Checked,
+                        TargetComPorts = waveTargetComs
+                    };
+
+                    SetGlobalBanner($"ĐỢT {waveIdx + 1}/{totalWaves} ({waveTargetComs.Count} MÁY)...", AccentOdinBlue);
+
+                    OdinFlashResult waveRes = await _odinEngine.ExecuteFlashAsync(
+                        waveReq,
+                        msg => AppendLog(msg),
+                        slots => BeginInvoke(new Action(() => RenderLiveOdinSlots(slots))),
+                        _activeJobCts.Token);
+
+                    // Uncheck devices that succeeded so any remaining/failed ones stay highlighted!
+                    foreach (string okCom in waveRes.SucceededComPorts)
+                    {
+                        var matchedDev = _allDevices.FirstOrDefault(d =>
+                            string.Equals(d.DownloadComPort, okCom, StringComparison.OrdinalIgnoreCase))
+                            ?? waveDevices.FirstOrDefault(d => string.Equals(d.DownloadComPort, okCom, StringComparison.OrdinalIgnoreCase));
+
+                        string tag = matchedDev != null ? $"{matchedDev.Serial} ({okCom})" : okCom;
+                        totalSucceeded.Add(tag);
+                        if (matchedDev != null)
+                            SetDeviceSelected(matchedDev, false);
+                    }
+
+                    foreach (string badCom in waveRes.FailedOrStalledComPorts)
+                    {
+                        var matchedDev = _allDevices.FirstOrDefault(d =>
+                            string.Equals(d.DownloadComPort, badCom, StringComparison.OrdinalIgnoreCase))
+                            ?? waveDevices.FirstOrDefault(d => string.Equals(d.DownloadComPort, badCom, StringComparison.OrdinalIgnoreCase));
+
+                        string tag = matchedDev != null ? $"{matchedDev.Serial} ({badCom})" : badCom;
+                        totalFailed.Add(tag);
+                    }
+
+                    if (waveIdx + 1 < totalWaves)
+                    {
+                        AppendLog($"⏳ Nghỉ 2 giây ổn định dòng áp USB Hub trước khi sang Đợt {waveIdx + 2}/{totalWaves}...");
+                        await Task.Delay(2000, _activeJobCts.Token);
                     }
                 }
 
-                if (targetComs.Count == 0)
-                    throw new InvalidOperationException("Không có cổng COM Download Mode nào sẵn sàng để nạp ROM!");
-
-                flashReq.TargetComPorts = targetComs;
-                SetGlobalBanner($"FLASHING ({targetComs.Count})...", AccentOdinBlue);
-
-                OdinFlashResult res = await _odinEngine.ExecuteFlashAsync(
-                    flashReq,
-                    msg => AppendLog(msg),
-                    slots => BeginInvoke(new Action(() => RenderLiveOdinSlots(slots))),
-                    _activeJobCts.Token);
-
-                if (res.Success)
+                if (totalFailed.Count == 0 && totalSucceeded.Count > 0)
                 {
-                    SetGlobalBanner("PASS! (THÀNH CÔNG)", AccentPassGreen);
+                    SetGlobalBanner($"PASS! ({totalSucceeded.Count}/{totalSucceeded.Count})", AccentPassGreen);
                     MessageBox.Show(
-                        $"{res.Summary}\n\nThiết bị sẽ tự động khởi động lên hệ điều hành (nếu bật Auto Reboot).",
-                        "Odin Flash PASS!",
+                        $"✅ ĐÃ NẠP THÀNH CÔNG TOÀN BỘ {totalSucceeded.Count} THIẾT BỊ!\n\n" +
+                        $"Danh sách hoàn tất:\n  • {string.Join("\n  • ", totalSucceeded)}",
+                        "Odin Multi-Device PASS!",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
                 }
                 else
                 {
-                    SetGlobalBanner("FAIL! (THẤT BẠI)", AccentFailRed);
+                    SetGlobalBanner($"XONG {totalSucceeded.Count} / LỖI {totalFailed.Count}", totalSucceeded.Count > 0 ? AccentDownloadAmber : AccentFailRed);
                     MessageBox.Show(
-                        $"{res.Summary}\n\nXem tab Nhật Ký Odin (Log) để biết nguyên nhân chi tiết.",
-                        "Odin Flash FAIL",
+                        $"KẾT QUẢ NẠP CUỐN CHIẾU ({totalWaves} ĐỢT):\n\n" +
+                        $"✅ Thành công ({totalSucceeded.Count} máy):\n  {(totalSucceeded.Count > 0 ? string.Join(", ", totalSucceeded) : "(chưa có)")}\n\n" +
+                        $"⚠️ Treo USB / Cần vào lại Download Mode ({totalFailed.Count} máy):\n  {(totalFailed.Count > 0 ? string.Join(", ", totalFailed) : "(không)")}\n\n" +
+                        $"Mẹo: Các máy thành công đã tự bỏ dấu tích; các máy bị kẹt USB vẫn giữ nguyên dấu tích để bạn đưa lại về Download Mode và nạp bù 1 click!",
+                        "Kết quả Flash Odin",
                         MessageBoxButtons.OK,
-                        MessageBoxIcon.Error);
+                        MessageBoxIcon.Warning);
                 }
             }
             catch (OperationCanceledException)
@@ -1739,6 +1842,48 @@ namespace OdinFlashStudio.UI
             }
         }
 
+        private int GetSelectedMaxConcurrentWaveSize()
+        {
+            return _cmbMaxConcurrent.SelectedIndex switch
+            {
+                0 => 1,
+                1 => 2,
+                2 => 3,
+                3 => 4,
+                4 => 5,
+                5 => 8,
+                _ => 2
+            };
+        }
+
+        /// <summary>
+        /// Đảo chéo thứ tự máy theo từng Sub-Hub vật lý (Hub 4, Hub 5, Hub 6...) để trong mỗi đợt 2-3 máy,
+        /// các máy không dồn tải 1.6GB super.img lên cùng 1 chip IC Hub 7-cổng.
+        /// </summary>
+        private static List<PhoneDeviceInfo> InterleaveDevicesAcrossSubHubs(IReadOnlyList<PhoneDeviceInfo> devices)
+        {
+            var buckets = devices
+                .GroupBy(d =>
+                {
+                    if (string.IsNullOrWhiteSpace(d.UsbHubPortLabel)) return "HUB_UNKNOWN";
+                    int dot = d.UsbHubPortLabel.IndexOf('•');
+                    return dot > 0 ? d.UsbHubPortLabel[..dot].Trim() : d.UsbHubPortLabel;
+                }, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new Queue<PhoneDeviceInfo>(g))
+                .ToList();
+
+            var result = new List<PhoneDeviceInfo>(devices.Count);
+            while (buckets.Any(q => q.Count > 0))
+            {
+                foreach (var q in buckets)
+                {
+                    if (q.Count > 0)
+                        result.Add(q.Dequeue());
+                }
+            }
+            return result;
+        }
+
         private void RenderLiveOdinSlots(IReadOnlyList<OdinSlotStatus> slots)
         {
             for (int i = 0; i < 8; i++)
@@ -1761,7 +1906,8 @@ namespace OdinFlashStudio.UI
                         card.StageLabel.ForeColor = Color.White;
                         SetSlotCardProgress(card, 100, AccentPassGreen);
                     }
-                    else if (stage.Contains("FAIL", StringComparison.OrdinalIgnoreCase))
+                    else if (stage.Contains("FAIL", StringComparison.OrdinalIgnoreCase) ||
+                             stage.Contains("TREO", StringComparison.OrdinalIgnoreCase))
                     {
                         card.StageLabel.BackColor = AccentFailRed;
                         card.StageLabel.ForeColor = Color.White;
@@ -1773,6 +1919,17 @@ namespace OdinFlashStudio.UI
                         card.StageLabel.ForeColor = Color.White;
                         SetSlotCardProgress(card, st.ProgressPercent, AccentOdinCyan);
                     }
+                }
+                else
+                {
+                    card.StageLabel.Text = $"SLOT {i}";
+                    card.StageLabel.BackColor = Color.FromArgb(26, 32, 46);
+                    card.StageLabel.ForeColor = TextMuted;
+                    card.TimerLabel.Text = "00:00";
+                    card.ComBadge.Text = $"ID:COM [{i}]";
+                    card.ComBadge.BackColor = Color.FromArgb(20, 24, 34);
+                    card.ComBadge.ForeColor = Color.FromArgb(100, 116, 139);
+                    SetSlotCardProgress(card, 0, AccentOdinCyan);
                 }
             }
         }

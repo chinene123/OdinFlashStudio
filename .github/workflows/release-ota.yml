@@ -1,0 +1,77 @@
+name: Build & Publish OTA Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag phiên bản OTA cần phát hành (ví dụ: v1.0.1)'
+        required: true
+        default: 'v1.0.1'
+      notes:
+        description: 'Ghi chú cập nhật (Changelog)'
+        required: false
+        default: 'Bản cập nhật OTA tự động từ GitHub Actions.'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Resolve Version & Update csproj
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ github.event.inputs.tag }}".Trim()
+          } else {
+            $tag = "${{ github.ref_name }}".Trim()
+          }
+          if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
+          $ver = $tag.TrimStart('v', 'V')
+          Write-Host "Resolved Tag=$tag, Version=$ver"
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+          $csproj = Get-Content "OdinFlashStudio.csproj" -Raw
+          $csproj = $csproj -replace '<Version>[^<]+</Version>', "<Version>$ver</Version>"
+          $csproj = $csproj -replace '<AssemblyVersion>[^<]+</AssemblyVersion>', "<AssemblyVersion>$ver.0</AssemblyVersion>"
+          $csproj = $csproj -replace '<FileVersion>[^<]+</FileVersion>', "<FileVersion>$ver.0</FileVersion>"
+          Set-Content "OdinFlashStudio.csproj" $csproj -Encoding UTF8
+
+      - name: Publish Release win-x64
+        shell: pwsh
+        run: |
+          dotnet publish OdinFlashStudio.csproj -c Release -r win-x64 --self-contained false -p:DebugType=None -p:DebugSymbols=false -o ./publish_out
+          Compress-Archive -Path ./publish_out/* -DestinationPath ./OdinFlashStudio-win-x64.zip -Force
+          $hash = (Get-FileHash ./OdinFlashStudio-win-x64.zip -Algorithm SHA256).Hash.ToLower()
+          Write-Host "SHA256: $hash"
+
+      - name: Create or Update GitHub Release (OTA Feed)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $ver = "${{ steps.ver.outputs.version }}"
+          $notes = "${{ github.event.inputs.notes }}"
+          if ([string]::IsNullOrWhiteSpace($notes)) {
+            $notes = "Phát hành bản cập nhật OTA OdinFlashStudio v$ver"
+          }
+          if (gh release view $tag 2>$null) {
+            gh release upload $tag ./OdinFlashStudio-win-x64.zip --clobber
+          } else {
+            gh release create $tag ./OdinFlashStudio-win-x64.zip --title "OdinFlashStudio $tag" --notes "$notes"
+          }

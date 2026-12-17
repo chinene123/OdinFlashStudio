@@ -1,0 +1,12 @@
+bin/
+obj/
+Release/
+OdinRuntime/
+dist_ota/
+.vs/
+*.user
+*.suo
+*.pdb
+selftest_report.txt
+ota_test_report.txt
+*.zip

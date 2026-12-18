@@ -213,7 +213,13 @@ namespace OdinFlashStudio.Core
             return RunDeviceCommandOnPortAsync(port, $"-s {QuoteArg(serial)} shell \"{shellCmd}\"", timeoutMs, ct);
         }
 
-        public async Task<(bool Success, string Output)> ExecInStreamFileAsync(string serial, string localFilePath, string remoteCmd, int timeoutMs, CancellationToken ct = default)
+        public async Task<(bool Success, string Output)> ExecInStreamFileAsync(
+            string serial,
+            string localFilePath,
+            string remoteCmd,
+            int timeoutMs,
+            double maxMegabytesPerSec = 12.0,
+            CancellationToken ct = default)
         {
             int port = GetPortForSerial(serial);
             try
@@ -236,9 +242,31 @@ namespace OdinFlashStudio.Core
                 using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeoutCts.CancelAfter(timeoutMs);
 
-                await using (var fs = new FileStream(localFilePath, FileMode.Open, FileAccess.Read, FileShare.Read, 262144, useAsync: true))
+                byte[] buf = new byte[65536]; // 64 KB smooth chunks
+                long totalSent = 0;
+                var sw = Stopwatch.StartNew();
+
+                await using (var fs = new FileStream(localFilePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true))
                 {
-                    await fs.CopyToAsync(proc.StandardInput.BaseStream, 262144, timeoutCts.Token);
+                    while (true)
+                    {
+                        int n = await fs.ReadAsync(buf, timeoutCts.Token);
+                        if (n <= 0) break;
+
+                        await proc.StandardInput.BaseStream.WriteAsync(buf.AsMemory(0, n), timeoutCts.Token);
+                        totalSent += n;
+
+                        // Smooth token-bucket pacing (~12 MB/s default) prevents cheap 20-port Box USB 2.0 hub ICs from overheating/resetting!
+                        if (maxMegabytesPerSec > 0)
+                        {
+                            double expectedSec = (totalSent / 1048576.0) / maxMegabytesPerSec;
+                            double aheadMs = (expectedSec - sw.Elapsed.TotalSeconds) * 1000.0;
+                            if (aheadMs >= 12)
+                            {
+                                await Task.Delay((int)Math.Min(aheadMs, 100), timeoutCts.Token);
+                            }
+                        }
+                    }
                     await proc.StandardInput.BaseStream.FlushAsync(timeoutCts.Token);
                 }
                 proc.StandardInput.Close();

@@ -1,10 +1,10 @@
 ﻿{
-    "version":  "1.0.7",
-    "title":  "OdinFlashStudio v1.0.7",
-    "publishedAt":  "2026-12-18 07:50",
-    "downloadUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/download/v1.0.7/OdinFlashStudio-win-x64.zip",
-    "releasePageUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/tag/v1.0.7",
-    "sizeBytes":  2861686,
-    "sha256":  "2a846e4360b3825fbf750ba397ed9660e7d431e59b249d717c43dcc7efda5e64",
-    "changelog":  "Giảm lát cắt super.img xuống 64MB kèm tự động retry 3 lần và fallback stream trực tiếp (exec-in dd) cho các Hub Box 20 cổng nhiều nhiễu."
+    "version":  "1.0.8",
+    "title":  "OdinFlashStudio v1.0.8",
+    "publishedAt":  "2026-12-18 07:53",
+    "downloadUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/download/v1.0.8/OdinFlashStudio-win-x64.zip",
+    "releasePageUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/tag/v1.0.8",
+    "sizeBytes":  2861774,
+    "sha256":  "67f14bf1c63a1d0f63dc524c86064aa0fe7391087d700397a2b302b774cc1cc4",
+    "changelog":  "Điều tốc luồng ghi Hybrid Super ở mức ổn định 12.5 MB/s (chống quá tải/sập nguồn chip IC USB 2.0 Hub trên Box 20 cổng) và đặt mặc định cuốn chiếu 1 máy/đợt an toàn tuyệt đối."
 }

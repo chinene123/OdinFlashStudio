@@ -186,41 +186,36 @@ namespace OdinFlashStudio.Core
                     : (i * 100 / Math.Max(1, totalSlices));
                 onProgress(pctBefore, $"SUPER {pctBefore}%");
 
-                // 1. High-speed `adb push` (64MB slice) with 3x retry + automatic `adb exec-in dd` fallback for noisy Box USB hubs
+                // Direct pace-controlled (12 MB/s) stream via `adb exec-in dd` with 3x retry:
+                // Never bursts >30 MB/s so 20-port USB 2.0 Box Hub ICs stay 100% stable without bus resets!
                 bool sliceWritten = false;
+                string lastErr = "";
                 for (int attempt = 1; attempt <= 3; attempt++)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var (pushOk, _) = await adb.PushFileAsync(serial, slice.LocalFilePath, remoteTmp, 90000, ct);
-                    if (pushOk)
-                    {
-                        string ddCmd = $"dd if={remoteTmp} of=/dev/block/by-name/super bs=4096 seek={slice.StartBlock4K} conv=fsync 2>&1 && rm -f {remoteTmp}";
-                        var (ddOk, ddOut) = await adb.ShellAsync(serial, ddCmd, 90000, ct);
-                        if (ddOk)
-                        {
-                            sliceWritten = true;
-                            break;
-                        }
-                        onLog($"⚠️ [{serial}] Thử lại ghi dd lát cắt #{i + 1} (lần {attempt}): {ddOut}");
-                    }
-                    else
-                    {
-                        await adb.ShellAsync(serial, $"rm -f {remoteTmp}", 5000, ct);
-                        await Task.Delay(600, ct);
-                    }
-                }
-
-                if (!sliceWritten)
-                {
-                    onLog($"🔄 [{serial}] Chuyển lát cắt #{i + 1} sang luồng stream trực tiếp (exec-in dd)...");
                     var (streamOk, streamOut) = await adb.ExecInStreamFileAsync(
                         serial,
                         slice.LocalFilePath,
                         $"dd of=/dev/block/by-name/super bs=4096 seek={slice.StartBlock4K} conv=fsync 2>&1",
-                        150000,
-                        ct);
-                    if (!streamOk)
-                        throw new IOException($"[{serial}] Không thể ghi lát cắt #{i + 1} qua cả push lẫn stream: {streamOut}");
+                        180000,
+                        maxMegabytesPerSec: 12.5,
+                        ct: ct);
+
+                    if (streamOk)
+                    {
+                        sliceWritten = true;
+                        break;
+                    }
+
+                    lastErr = streamOut;
+                    onLog($"⚠️ [{serial}] Thử lại lát cắt #{i + 1} (lần {attempt}/3)...");
+                    await Task.Delay(1500, ct);
+                    await adb.ListDevicesAsync(ct);
+                }
+
+                if (!sliceWritten)
+                {
+                    throw new IOException($"[{serial}] Không thể ghi lát cắt #{i + 1} sau 3 lần thử: {lastErr}");
                 }
 
                 doneBytes += slice.SizeBytes;

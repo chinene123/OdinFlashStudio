@@ -648,14 +648,14 @@ namespace OdinFlashStudio.UI
             };
             _cmbMaxConcurrent.Items.AddRange(new object[]
             {
-                "1 máy / đợt",
-                "2 máy / đợt (Box Hub)",
+                "1 máy / đợt (An toàn Box)",
+                "2 máy / đợt",
                 "3 máy / đợt",
                 "4 máy / đợt",
                 "5 máy / đợt",
                 "8 máy / đợt"
             });
-            _cmbMaxConcurrent.SelectedIndex = 1; // Default: 2 máy / đợt (tối ưu cho Box 20 cổng dùng chung 1 cáp USB 2.0)
+            _cmbMaxConcurrent.SelectedIndex = 0; // Default: 1 máy / đợt (ổn định tuyệt đối không sập chip Hub USB 2.0 Box 20 cổng)
 
             var btnLoadExample = MakeFlatButton("⭐ ROM Ví Dụ (Shi 2.0.0)", new Size(176, 27), Color.FromArgb(30, 64, 175));
             btnLoadExample.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);

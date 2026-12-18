@@ -1,10 +1,10 @@
 ﻿{
-    "version":  "1.0.6",
-    "title":  "OdinFlashStudio v1.0.6",
-    "publishedAt":  "2026-12-18 07:48",
-    "downloadUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/download/v1.0.6/OdinFlashStudio-win-x64.zip",
-    "releasePageUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/tag/v1.0.6",
-    "sizeBytes":  2860522,
-    "sha256":  "4dcba39571afefcca29945055aa037cda748ec5d51d55bab45957bf181124b09",
-    "changelog":  "Sửa triệt để lỗi treo ở bước RQT_CLOSE !! của Giai đoạn 1 Hybrid: tách userdata/cache/metadata ra khỏi gói Base Odin (chuyển sang format ext4 trực tiếp 1.5s trong Recovery cùng 29 lát cắt super.img) và bổ sung tự vượt qua RQT_CLOSE sau 12s."
+    "version":  "1.0.7",
+    "title":  "OdinFlashStudio v1.0.7",
+    "publishedAt":  "2026-12-18 07:50",
+    "downloadUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/download/v1.0.7/OdinFlashStudio-win-x64.zip",
+    "releasePageUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/tag/v1.0.7",
+    "sizeBytes":  2861686,
+    "sha256":  "2a846e4360b3825fbf750ba397ed9660e7d431e59b249d717c43dcc7efda5e64",
+    "changelog":  "Giảm lát cắt super.img xuống 64MB kèm tự động retry 3 lần và fallback stream trực tiếp (exec-in dd) cho các Hub Box 20 cổng nhiều nhiễu."
 }

@@ -213,6 +213,47 @@ namespace OdinFlashStudio.Core
             return RunDeviceCommandOnPortAsync(port, $"-s {QuoteArg(serial)} shell \"{shellCmd}\"", timeoutMs, ct);
         }
 
+        public async Task<(bool Success, string Output)> ExecInStreamFileAsync(string serial, string localFilePath, string remoteCmd, int timeoutMs, CancellationToken ct = default)
+        {
+            int port = GetPortForSerial(serial);
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = AdbExePath,
+                    Arguments = $"-P {port} -s {QuoteArg(serial)} exec-in \"{remoteCmd}\"",
+                    UseShellExecute = false,
+                    RedirectStandardInput = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+
+                using var proc = Process.Start(psi);
+                if (proc == null)
+                    return (false, "Không thể khởi chạy adb exec-in");
+
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeoutCts.CancelAfter(timeoutMs);
+
+                await using (var fs = new FileStream(localFilePath, FileMode.Open, FileAccess.Read, FileShare.Read, 262144, useAsync: true))
+                {
+                    await fs.CopyToAsync(proc.StandardInput.BaseStream, 262144, timeoutCts.Token);
+                    await proc.StandardInput.BaseStream.FlushAsync(timeoutCts.Token);
+                }
+                proc.StandardInput.Close();
+
+                string stdout = await proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+                string stderr = await proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+                await proc.WaitForExitAsync(timeoutCts.Token);
+                return (proc.ExitCode == 0, (stdout + "\n" + stderr).Trim());
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.Message);
+            }
+        }
+
         private async Task<(bool Success, string Output)> RunDeviceCommandOnPortAsync(int port, string args, int timeoutMs, CancellationToken ct)
         {
             try

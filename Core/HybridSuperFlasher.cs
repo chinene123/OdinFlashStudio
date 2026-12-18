@@ -36,7 +36,7 @@ namespace OdinFlashStudio.Core
         private const ushort ChunkTypeFill = 0xCAC2;
         private const ushort ChunkTypeDontCare = 0xCAC3;
         private const ushort ChunkTypeCrc32 = 0xCAC4;
-        private const long MaxSliceBytes = 192L * 1024 * 1024; // 192 MB fits comfortably inside 3GB Recovery RAM /tmp tmpfs
+        private const long MaxSliceBytes = 64L * 1024 * 1024; // 64 MB slices prevent USB 2.0 Box Hub SYNC packet timeouts
 
         public static async Task<HybridPackageCache> PrepareHybridCacheAsync(
             string apTarPath,
@@ -49,7 +49,7 @@ namespace OdinFlashStudio.Core
                 if (!fi.Exists)
                     throw new FileNotFoundException("Không tìm thấy gói AP TAR!", apTarPath);
 
-                string cacheKey = $"{Path.GetFileNameWithoutExtension(fi.Name)}_{fi.Length}_{fi.LastWriteTimeUtc.Ticks}_v2";
+                string cacheKey = $"{Path.GetFileNameWithoutExtension(fi.Name)}_{fi.Length}_{fi.LastWriteTimeUtc.Ticks}_v3";
                 foreach (char invalid in Path.GetInvalidFileNameChars())
                     cacheKey = cacheKey.Replace(invalid, '_');
 
@@ -186,18 +186,41 @@ namespace OdinFlashStudio.Core
                     : (i * 100 / Math.Max(1, totalSlices));
                 onProgress(pctBefore, $"SUPER {pctBefore}%");
 
-                // 1. High-speed `adb push` into Recovery RAM tmpfs (/tmp)
-                var (pushOk, pushOut) = await adb.PushFileAsync(serial, slice.LocalFilePath, remoteTmp, 120000, ct);
-                if (!pushOk)
-                    throw new IOException($"[{serial}] Lỗi adb push lát cắt #{i + 1}: {pushOut}");
-
-                // 2. Direct UFS write via dd at exact 4KB block offset, then immediately free RAM tmpfs
-                string ddCmd = $"dd if={remoteTmp} of=/dev/block/by-name/super bs=4096 seek={slice.StartBlock4K} conv=fsync 2>&1 && rm -f {remoteTmp}";
-                var (ddOk, ddOut) = await adb.ShellAsync(serial, ddCmd, 120000, ct);
-                if (!ddOk)
+                // 1. High-speed `adb push` (64MB slice) with 3x retry + automatic `adb exec-in dd` fallback for noisy Box USB hubs
+                bool sliceWritten = false;
+                for (int attempt = 1; attempt <= 3; attempt++)
                 {
-                    await adb.ShellAsync(serial, $"rm -f {remoteTmp}", 5000, ct);
-                    throw new IOException($"[{serial}] Lỗi ghi dd lát cắt #{i + 1} (seek={slice.StartBlock4K}): {ddOut}");
+                    ct.ThrowIfCancellationRequested();
+                    var (pushOk, _) = await adb.PushFileAsync(serial, slice.LocalFilePath, remoteTmp, 90000, ct);
+                    if (pushOk)
+                    {
+                        string ddCmd = $"dd if={remoteTmp} of=/dev/block/by-name/super bs=4096 seek={slice.StartBlock4K} conv=fsync 2>&1 && rm -f {remoteTmp}";
+                        var (ddOk, ddOut) = await adb.ShellAsync(serial, ddCmd, 90000, ct);
+                        if (ddOk)
+                        {
+                            sliceWritten = true;
+                            break;
+                        }
+                        onLog($"⚠️ [{serial}] Thử lại ghi dd lát cắt #{i + 1} (lần {attempt}): {ddOut}");
+                    }
+                    else
+                    {
+                        await adb.ShellAsync(serial, $"rm -f {remoteTmp}", 5000, ct);
+                        await Task.Delay(600, ct);
+                    }
+                }
+
+                if (!sliceWritten)
+                {
+                    onLog($"🔄 [{serial}] Chuyển lát cắt #{i + 1} sang luồng stream trực tiếp (exec-in dd)...");
+                    var (streamOk, streamOut) = await adb.ExecInStreamFileAsync(
+                        serial,
+                        slice.LocalFilePath,
+                        $"dd of=/dev/block/by-name/super bs=4096 seek={slice.StartBlock4K} conv=fsync 2>&1",
+                        150000,
+                        ct);
+                    if (!streamOk)
+                        throw new IOException($"[{serial}] Không thể ghi lát cắt #{i + 1} qua cả push lẫn stream: {streamOut}");
                 }
 
                 doneBytes += slice.SizeBytes;

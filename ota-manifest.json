@@ -1,10 +1,10 @@
 ﻿{
-    "version":  "1.0.3",
-    "title":  "OdinFlashStudio v1.0.3",
-    "publishedAt":  "2026-12-18 06:25",
-    "downloadUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/download/v1.0.3/OdinFlashStudio-win-x64.zip",
-    "releasePageUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/tag/v1.0.3",
-    "sizeBytes":  2740385,
-    "sha256":  "ad20ff2253095fe83a4779a2c8260624f8efd4585f3cb274cfd5a17c75cf10fb",
-    "changelog":  "Tăng ngưỡng Watchdog từ 50s lên 240s (4 phút): tránh ngắt nhầm lúc Samsung A51 tạm dừng nhận USB ~65-90s để xóa phân vùng UFS super 6.84GB ở đầu giai đoạn nạp super.img."
+    "version":  "1.0.4",
+    "title":  "OdinFlashStudio v1.0.4",
+    "publishedAt":  "2026-12-18 07:17",
+    "downloadUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/download/v1.0.4/OdinFlashStudio-win-x64.zip",
+    "releasePageUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/tag/v1.0.4",
+    "sizeBytes":  2859307,
+    "sha256":  "41fdeb31778ad8295d8e61c869c3f92f36d7d904c078d73f66698aeadff8cbaf",
+    "changelog":  "Tích hợp Chế độ Hybrid 2-Giai Đoạn (Odin Base 6s + Recovery Super adb push tốc độ cao) trị dứt điểm lô main Box A51 Revision 8 bị treo SBOOT ở mốc 12% super.img, và gộp đồng thời thiết bị trên cả 2 cổng ADB server (5037 + 5038)."
 }

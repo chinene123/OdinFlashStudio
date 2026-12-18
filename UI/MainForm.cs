@@ -68,6 +68,7 @@ namespace OdinFlashStudio.UI
         private readonly Dictionary<string, FirmwareSlotRow> _fwRows = new(StringComparer.OrdinalIgnoreCase);
         private ComboBox _cmbMaxConcurrent = null!;
         private Label _lblRomQuickInfo = null!;
+        private CheckBox _chkHybridSuperMode = null!;
         private TabControl _tabRightBottom = null!;
         private RichTextBox _rtbLog = null!;
         private DataGridView _dgvTarEntries = null!;
@@ -613,7 +614,7 @@ namespace OdinFlashStudio.UI
             var pnlFiles = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 252
+                Height = 278
             };
 
             var lblFwHeader = new Label
@@ -740,12 +741,22 @@ namespace OdinFlashStudio.UI
 
             _lblRomQuickInfo = new Label
             {
-                Location = new Point(2, 226),
-                Size = new Size(pnlFiles.Width - 4, 22),
+                Location = new Point(2, 225),
+                Size = new Size(pnlFiles.Width - 4, 21),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 ForeColor = Color.FromArgb(134, 239, 172),
                 Font = new Font("Segoe UI", 8.8f, FontStyle.Regular),
                 Text = "Chưa nạp gói ROM."
+            };
+
+            _chkHybridSuperMode = new CheckBox
+            {
+                Location = new Point(4, 249),
+                AutoSize = true,
+                Checked = true,
+                ForeColor = Color.FromArgb(253, 224, 71),
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                Text = "⚡ Chế độ Hybrid (Odin 6s + Recovery Super — Trị dứt điểm main Box treo 12% super.img)"
             };
 
             pnlFiles.Controls.Add(lblFwHeader);
@@ -754,6 +765,7 @@ namespace OdinFlashStudio.UI
             pnlFiles.Controls.Add(btnLoadExample);
             pnlFiles.Controls.Add(tblFw);
             pnlFiles.Controls.Add(_lblRomQuickInfo);
+            pnlFiles.Controls.Add(_chkHybridSuperMode);
 
             // Bottom Big Odin Action Bar
             var pnlActions = new TableLayoutPanel
@@ -1642,14 +1654,29 @@ namespace OdinFlashStudio.UI
             }
 
             var dlDevices = selectedDevices.Where(d => d.IsInDownloadMode).ToList();
-            var adbDevicesToConvert = selectedDevices.Where(d => !d.IsInDownloadMode && d.CanSendAdbRebootDownload).ToList();
+            var recDevices = selectedDevices.Where(d => d.Mode == DeviceConnectionMode.AdbRecovery).ToList();
+            var adbDevicesToConvert = selectedDevices.Where(d => d.Mode == DeviceConnectionMode.AdbAndroid).ToList();
+
+            bool apHasSuper = !string.IsNullOrWhiteSpace(flashReq.ApPath) &&
+                              TarInspector.InspectTarFile(flashReq.ApPath).Any(e => e.FileName.StartsWith("super.img", StringComparison.OrdinalIgnoreCase));
+            bool useHybrid = _chkHybridSuperMode.Checked && apHasSuper;
 
             if (adbDevicesToConvert.Count > 0 && !_chkAutoRebootAdbBeforeStart.Checked)
             {
                 MessageBox.Show(
-                    $"Có {adbDevicesToConvert.Count} máy bạn chọn hiện đang ở chế độ ADB.\n" +
+                    $"Có {adbDevicesToConvert.Count} máy bạn chọn hiện đang ở chế độ Android (ADB).\n" +
                     "Hãy bấm nút '⬇️ DOWNLOAD BOOT' trước (hoặc bật tùy chọn tự chuyển sang Download Boot trong tab Tùy Chọn)!",
                     "Máy chưa ở Download Mode",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            if (!useHybrid && recDevices.Count > 0 && !_chkAutoRebootAdbBeforeStart.Checked)
+            {
+                MessageBox.Show(
+                    $"Có {recDevices.Count} máy đang ở Recovery. Hãy bật Chế độ Hybrid (nạp thẳng super qua Recovery) hoặc bật tự chuyển sang Download Boot!",
+                    "Máy đang ở Recovery",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
                 return;
@@ -1702,6 +1729,16 @@ namespace OdinFlashStudio.UI
 
             try
             {
+                HybridPackageCache? hybridPkg = null;
+                if (useHybrid && !string.IsNullOrWhiteSpace(flashReq.ApPath))
+                {
+                    SetGlobalBanner("HYBRID PREP...", AccentOdinBlue);
+                    hybridPkg = await HybridSuperFlasher.PrepareHybridCacheAsync(
+                        flashReq.ApPath,
+                        msg => AppendLog(msg),
+                        _activeJobCts.Token);
+                }
+
                 for (int waveIdx = 0; waveIdx < totalWaves; waveIdx++)
                 {
                     _activeJobCts.Token.ThrowIfCancellationRequested();
@@ -1712,81 +1749,87 @@ namespace OdinFlashStudio.UI
                         .ToList();
 
                     AppendLog($"==================================================================");
-                    AppendLog($"🚀 BẮT ĐẦU ĐỢT {waveIdx + 1}/{totalWaves} ({waveDevices.Count} máy): " +
+                    AppendLog($"🚀 BẮT ĐẦU ĐỢT {waveIdx + 1}/{totalWaves} ({waveDevices.Count} máy{(useHybrid ? " — CHẾ ĐỘ HYBRID" : "")}): " +
                               string.Join(", ", waveDevices.Select(d => $"{d.Serial} [{d.UsbHubPortLabel}]")));
 
-                    var waveTargetComs = waveDevices
-                        .Where(d => d.IsInDownloadMode && !string.IsNullOrWhiteSpace(d.DownloadComPort))
-                        .Select(d => d.DownloadComPort)
-                        .ToList();
-
-                    var waveAdbToConvert = waveDevices
-                        .Where(d => !d.IsInDownloadMode && d.CanSendAdbRebootDownload)
-                        .ToList();
-
-                    if (waveAdbToConvert.Count > 0 && _chkAutoRebootAdbBeforeStart.Checked)
+                    if (useHybrid && hybridPkg != null)
                     {
-                        SetGlobalBanner($"ĐỢT {waveIdx + 1}/{totalWaves}: DOWNLOAD...", AccentDownloadAmber);
-                        var newlyComs = await DispatchAndTrackDownloadBootAsync(waveAdbToConvert, _activeJobCts.Token);
-                        foreach (string c in newlyComs)
+                        await ExecuteHybridWaveAsync(waveIdx, totalWaves, waveDevices, flashReq, hybridPkg, totalSucceeded, totalFailed, _activeJobCts.Token);
+                    }
+                    else
+                    {
+                        var waveTargetComs = waveDevices
+                            .Where(d => d.IsInDownloadMode && !string.IsNullOrWhiteSpace(d.DownloadComPort))
+                            .Select(d => d.DownloadComPort)
+                            .ToList();
+
+                        var waveAdbToConvert = waveDevices
+                            .Where(d => !d.IsInDownloadMode && d.CanSendAdbRebootDownload)
+                            .ToList();
+
+                        if (waveAdbToConvert.Count > 0 && _chkAutoRebootAdbBeforeStart.Checked)
                         {
-                            if (!waveTargetComs.Contains(c, StringComparer.OrdinalIgnoreCase))
-                                waveTargetComs.Add(c);
+                            SetGlobalBanner($"ĐỢT {waveIdx + 1}/{totalWaves}: DOWNLOAD...", AccentDownloadAmber);
+                            var newlyComs = await DispatchAndTrackDownloadBootAsync(waveAdbToConvert, _activeJobCts.Token);
+                            foreach (string c in newlyComs)
+                            {
+                                if (!waveTargetComs.Contains(c, StringComparer.OrdinalIgnoreCase))
+                                    waveTargetComs.Add(c);
+                            }
                         }
-                    }
 
-                    if (waveTargetComs.Count == 0)
-                    {
-                        AppendLog($"⚠️ Đợt {waveIdx + 1}/{totalWaves}: Không có cổng COM Download Mode nào lên kịp, chuyển sang đợt kế tiếp.");
-                        totalFailed.AddRange(waveDevices.Select(d => d.Serial));
-                        continue;
-                    }
+                        if (waveTargetComs.Count == 0)
+                        {
+                            AppendLog($"⚠️ Đợt {waveIdx + 1}/{totalWaves}: Không có cổng COM Download Mode nào lên kịp, chuyển sang đợt kế tiếp.");
+                            totalFailed.AddRange(waveDevices.Select(d => d.Serial));
+                            continue;
+                        }
 
-                    var waveReq = new OdinFlashRequest
-                    {
-                        BlPath = flashReq.BlPath,
-                        ApPath = flashReq.ApPath,
-                        CpPath = flashReq.CpPath,
-                        CscPath = flashReq.CscPath,
-                        UserDataPath = flashReq.UserDataPath,
-                        PitPath = flashReq.PitPath,
-                        AutoReboot = flashReq.AutoReboot,
-                        FResetTime = flashReq.FResetTime,
-                        NandErase = flashReq.NandErase,
-                        RePartition = flashReq.RePartition,
-                        ShowNativeOdinWindow = _chkShowNativeOdin.Checked,
-                        TargetComPorts = waveTargetComs
-                    };
+                        var waveReq = new OdinFlashRequest
+                        {
+                            BlPath = flashReq.BlPath,
+                            ApPath = flashReq.ApPath,
+                            CpPath = flashReq.CpPath,
+                            CscPath = flashReq.CscPath,
+                            UserDataPath = flashReq.UserDataPath,
+                            PitPath = flashReq.PitPath,
+                            AutoReboot = flashReq.AutoReboot,
+                            FResetTime = flashReq.FResetTime,
+                            NandErase = flashReq.NandErase,
+                            RePartition = flashReq.RePartition,
+                            ShowNativeOdinWindow = _chkShowNativeOdin.Checked,
+                            TargetComPorts = waveTargetComs
+                        };
 
-                    SetGlobalBanner($"ĐỢT {waveIdx + 1}/{totalWaves} ({waveTargetComs.Count} MÁY)...", AccentOdinBlue);
+                        SetGlobalBanner($"ĐỢT {waveIdx + 1}/{totalWaves} ({waveTargetComs.Count} MÁY)...", AccentOdinBlue);
 
-                    OdinFlashResult waveRes = await _odinEngine.ExecuteFlashAsync(
-                        waveReq,
-                        msg => AppendLog(msg),
-                        slots => BeginInvoke(new Action(() => RenderLiveOdinSlots(slots))),
-                        _activeJobCts.Token);
+                        OdinFlashResult waveRes = await _odinEngine.ExecuteFlashAsync(
+                            waveReq,
+                            msg => AppendLog(msg),
+                            slots => BeginInvoke(new Action(() => RenderLiveOdinSlots(slots))),
+                            _activeJobCts.Token);
 
-                    // Uncheck devices that succeeded so any remaining/failed ones stay highlighted!
-                    foreach (string okCom in waveRes.SucceededComPorts)
-                    {
-                        var matchedDev = _allDevices.FirstOrDefault(d =>
-                            string.Equals(d.DownloadComPort, okCom, StringComparison.OrdinalIgnoreCase))
-                            ?? waveDevices.FirstOrDefault(d => string.Equals(d.DownloadComPort, okCom, StringComparison.OrdinalIgnoreCase));
+                        foreach (string okCom in waveRes.SucceededComPorts)
+                        {
+                            var matchedDev = _allDevices.FirstOrDefault(d =>
+                                string.Equals(d.DownloadComPort, okCom, StringComparison.OrdinalIgnoreCase))
+                                ?? waveDevices.FirstOrDefault(d => string.Equals(d.DownloadComPort, okCom, StringComparison.OrdinalIgnoreCase));
 
-                        string tag = matchedDev != null ? $"{matchedDev.Serial} ({okCom})" : okCom;
-                        totalSucceeded.Add(tag);
-                        if (matchedDev != null)
-                            SetDeviceSelected(matchedDev, false);
-                    }
+                            string tag = matchedDev != null ? $"{matchedDev.Serial} ({okCom})" : okCom;
+                            totalSucceeded.Add(tag);
+                            if (matchedDev != null)
+                                SetDeviceSelected(matchedDev, false);
+                        }
 
-                    foreach (string badCom in waveRes.FailedOrStalledComPorts)
-                    {
-                        var matchedDev = _allDevices.FirstOrDefault(d =>
-                            string.Equals(d.DownloadComPort, badCom, StringComparison.OrdinalIgnoreCase))
-                            ?? waveDevices.FirstOrDefault(d => string.Equals(d.DownloadComPort, badCom, StringComparison.OrdinalIgnoreCase));
+                        foreach (string badCom in waveRes.FailedOrStalledComPorts)
+                        {
+                            var matchedDev = _allDevices.FirstOrDefault(d =>
+                                string.Equals(d.DownloadComPort, badCom, StringComparison.OrdinalIgnoreCase))
+                                ?? waveDevices.FirstOrDefault(d => string.Equals(d.DownloadComPort, badCom, StringComparison.OrdinalIgnoreCase));
 
-                        string tag = matchedDev != null ? $"{matchedDev.Serial} ({badCom})" : badCom;
-                        totalFailed.Add(tag);
+                            string tag = matchedDev != null ? $"{matchedDev.Serial} ({badCom})" : badCom;
+                            totalFailed.Add(tag);
+                        }
                     }
 
                     if (waveIdx + 1 < totalWaves)
@@ -1840,6 +1883,223 @@ namespace OdinFlashStudio.UI
                 await Task.Delay(1000);
                 await RefreshDeviceListAsync(logActivity: false);
             }
+        }
+
+        private async Task ExecuteHybridWaveAsync(
+            int waveIdx,
+            int totalWaves,
+            List<PhoneDeviceInfo> waveDevices,
+            OdinFlashRequest baseReq,
+            HybridPackageCache hybridPkg,
+            List<string> totalSucceeded,
+            List<string> totalFailed,
+            CancellationToken ct)
+        {
+            var recoveryReadySerials = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var expectedLocations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var expectedSerials = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var d in waveDevices)
+            {
+                if (!string.IsNullOrWhiteSpace(d.UsbLocationPath))
+                    expectedLocations.Add(d.UsbLocationPath);
+                if (!string.IsNullOrWhiteSpace(d.Serial) && !d.Serial.StartsWith("ODIN-", StringComparison.OrdinalIgnoreCase))
+                    expectedSerials.Add(d.Serial);
+
+                if (d.Mode == DeviceConnectionMode.AdbRecovery)
+                {
+                    recoveryReadySerials.Add(d.Serial);
+                    AppendLog($"⚡ [{d.Serial}] Đang ở sẵn Root Recovery — bỏ qua bước Odin Base, chuẩn bị bơm thẳng super.img!");
+                }
+            }
+
+            var needOdinBase = waveDevices.Where(d => d.Mode != DeviceConnectionMode.AdbRecovery).ToList();
+            if (needOdinBase.Count > 0)
+            {
+                var odinComs = needOdinBase
+                    .Where(d => d.IsInDownloadMode && !string.IsNullOrWhiteSpace(d.DownloadComPort))
+                    .Select(d => d.DownloadComPort)
+                    .ToList();
+
+                var adbToDl = needOdinBase
+                    .Where(d => d.Mode == DeviceConnectionMode.AdbAndroid)
+                    .ToList();
+
+                if (adbToDl.Count > 0 && _chkAutoRebootAdbBeforeStart.Checked)
+                {
+                    SetGlobalBanner($"ĐỢT {waveIdx + 1}/{totalWaves}: DOWNLOAD...", AccentDownloadAmber);
+                    var newComs = await DispatchAndTrackDownloadBootAsync(adbToDl, ct);
+                    foreach (string c in newComs)
+                    {
+                        if (!odinComs.Contains(c, StringComparer.OrdinalIgnoreCase))
+                            odinComs.Add(c);
+                    }
+                }
+
+                if (odinComs.Count == 0)
+                {
+                    AppendLog($"⚠️ [HYBRID] Đợt {waveIdx + 1}: Không tìm thấy cổng COM Download Mode cho bước nạp Base TAR.");
+                    if (recoveryReadySerials.Count == 0)
+                    {
+                        totalFailed.AddRange(needOdinBase.Select(d => d.Serial));
+                        return;
+                    }
+                }
+                else
+                {
+                    SetGlobalBanner($"ĐỢT {waveIdx + 1}/{totalWaves}: ODIN BASE (6s)...", AccentOdinBlue);
+                    AppendLog($"⚡ [HYBRID GIAI ĐOẠN 1/2] Nạp Base TAR (50MB: boot + recovery + vbmeta + userdata) qua Odin cho [{string.Join(", ", odinComs)}]...");
+
+                    var stage1Req = new OdinFlashRequest
+                    {
+                        BlPath = baseReq.BlPath,
+                        ApPath = hybridPkg.BaseNoSuperTarPath,
+                        CpPath = baseReq.CpPath,
+                        CscPath = baseReq.CscPath,
+                        UserDataPath = baseReq.UserDataPath,
+                        PitPath = baseReq.PitPath,
+                        AutoReboot = true, // Must reboot to enter newly flashed Root Recovery
+                        FResetTime = baseReq.FResetTime,
+                        NandErase = baseReq.NandErase,
+                        RePartition = baseReq.RePartition,
+                        ShowNativeOdinWindow = _chkShowNativeOdin.Checked,
+                        TargetComPorts = odinComs
+                    };
+
+                    OdinFlashResult stage1Res = await _odinEngine.ExecuteFlashAsync(
+                        stage1Req,
+                        msg => AppendLog(msg),
+                        slots => BeginInvoke(new Action(() => RenderLiveOdinSlots(slots))),
+                        ct);
+
+                    foreach (string badCom in stage1Res.FailedOrStalledComPorts)
+                    {
+                        var badDev = _allDevices.FirstOrDefault(d => string.Equals(d.DownloadComPort, badCom, StringComparison.OrdinalIgnoreCase))
+                                     ?? needOdinBase.FirstOrDefault(d => string.Equals(d.DownloadComPort, badCom, StringComparison.OrdinalIgnoreCase));
+                        totalFailed.Add(badDev != null ? $"{badDev.Serial} ({badCom})" : badCom);
+                    }
+
+                    if (stage1Res.SucceededComPorts.Count > 0)
+                    {
+                        int targetRecoveryCount = recoveryReadySerials.Count + stage1Res.SucceededComPorts.Count;
+                        SetGlobalBanner($"ĐỢT {waveIdx + 1}/{totalWaves}: CHỜ RECOVERY...", AccentDownloadAmber);
+                        AppendLog($"⏳ [HYBRID] Đang chờ {stage1Res.SucceededComPorts.Count} máy khởi động vào Root Recovery (tối đa 75 giây)...");
+
+                        var redirectedToRec = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        DateTime recDeadline = DateTime.UtcNow.AddSeconds(75);
+
+                        while (DateTime.UtcNow < recDeadline)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            await Task.Delay(1800, ct);
+
+                            var adbNow = await _adb.ListDevicesAsync(ct);
+                            var mergedNow = await Task.Run(() => _usbScanner.MergeAdbAndUsbDevices(adbNow, _selectedKeys), ct);
+                            _allDevices = mergedNow;
+                            RenderDeviceGrid();
+
+                            foreach (var d in mergedNow)
+                            {
+                                bool matchesWave =
+                                    (!string.IsNullOrWhiteSpace(d.UsbLocationPath) && expectedLocations.Contains(d.UsbLocationPath)) ||
+                                    expectedSerials.Contains(d.Serial);
+
+                                if (!matchesWave) continue;
+
+                                if (d.Mode == DeviceConnectionMode.AdbRecovery)
+                                {
+                                    recoveryReadySerials.Add(d.Serial);
+                                }
+                                else if (d.Mode == DeviceConnectionMode.AdbAndroid && redirectedToRec.Add(d.Serial))
+                                {
+                                    // Phone had a previous bootable super partition and booted Android -> bounce to Recovery so super is unmounted
+                                    AppendLog($"🔄 [{d.Serial}] Máy vào Android cũ -> gửi `adb reboot recovery` để nạp super mới...");
+                                    await _adb.RebootRecoveryAsync(d.Serial, ct);
+                                }
+                            }
+
+                            if (recoveryReadySerials.Count >= targetRecoveryCount)
+                                break;
+                        }
+                    }
+                }
+            }
+
+            if (recoveryReadySerials.Count == 0)
+            {
+                AppendLog($"❌ [HYBRID] Không có máy nào vào được Root Recovery ở Đợt {waveIdx + 1}.");
+                foreach (var d in needOdinBase)
+                {
+                    if (!totalFailed.Any(x => x.Contains(d.Serial, StringComparison.OrdinalIgnoreCase)))
+                        totalFailed.Add(d.Serial);
+                }
+                return;
+            }
+
+            // Stage 2: High-speed `adb push` + `dd` of super slices in Root Recovery!
+            SetGlobalBanner($"ĐỢT {waveIdx + 1}/{totalWaves}: HYBRID SUPER ({recoveryReadySerials.Count})...", AccentOdinBlue);
+            var recList = recoveryReadySerials.ToList();
+            AppendLog($"🚀 [HYBRID GIAI ĐOẠN 2/2] Bắt đầu bơm trực tiếp super.img tốc độ cao qua Root Recovery cho: {string.Join(", ", recList)}");
+
+            var slotSnapshots = new OdinSlotStatus[8];
+            for (int i = 0; i < 8; i++)
+            {
+                slotSnapshots[i] = new OdinSlotStatus
+                {
+                    SlotIndex = i,
+                    ComLabel = i < recList.Count ? $"REC:[{recList[i]}]" : "",
+                    StageText = i < recList.Count ? "SUPER 0%" : "",
+                    TimerText = i < recList.Count ? "HYBRID" : "",
+                    ProgressPercent = 0
+                };
+            }
+            BeginInvoke(new Action(() => RenderLiveOdinSlots(slotSnapshots)));
+
+            var tasks = recList.Select(async (serial, idx) =>
+            {
+                try
+                {
+                    await HybridSuperFlasher.FlashSuperInRecoveryAsync(
+                        _adb,
+                        serial,
+                        hybridPkg,
+                        msg => AppendLog(msg),
+                        (pct, stage) =>
+                        {
+                            if (idx < 8)
+                            {
+                                slotSnapshots[idx].ProgressPercent = pct;
+                                slotSnapshots[idx].StageText = stage;
+                                BeginInvoke(new Action(() => RenderLiveOdinSlots(slotSnapshots)));
+                            }
+                        },
+                        ct);
+
+                    lock (totalSucceeded)
+                    {
+                        totalSucceeded.Add($"{serial} (HYBRID)");
+                    }
+
+                    var devObj = _allDevices.FirstOrDefault(d => string.Equals(d.Serial, serial, StringComparison.OrdinalIgnoreCase));
+                    if (devObj != null)
+                        SetDeviceSelected(devObj, false);
+                }
+                catch (Exception ex)
+                {
+                    AppendLog($"❌ [{serial}] Lỗi Hybrid Super: {ex.Message}");
+                    if (idx < 8)
+                    {
+                        slotSnapshots[idx].StageText = "FAIL!";
+                        BeginInvoke(new Action(() => RenderLiveOdinSlots(slotSnapshots)));
+                    }
+                    lock (totalFailed)
+                    {
+                        totalFailed.Add($"{serial} (HYBRID)");
+                    }
+                }
+            }).ToArray();
+
+            await Task.WhenAll(tasks);
         }
 
         private int GetSelectedMaxConcurrentWaveSize()

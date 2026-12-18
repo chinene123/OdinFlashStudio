@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,21 +18,26 @@ namespace OdinFlashStudio.Core
         public string Product { get; set; } = "";
         public string Device { get; set; } = "";
         public string TransportId { get; set; } = "";
+        public int ServerPort { get; set; } = 5037;
     }
 
     public sealed class AdbService
     {
         public string AdbExePath { get; set; }
-        private int _activeServerPort = 5037;
+        private readonly ConcurrentDictionary<string, int> _serialToPort = new(StringComparer.OrdinalIgnoreCase);
 
         public AdbService()
         {
             AdbExePath = DetectBestAdbPath();
         }
 
+        public int GetPortForSerial(string serial)
+        {
+            return _serialToPort.TryGetValue(serial, out int p) ? p : 5037;
+        }
+
         public static string DetectBestAdbPath()
         {
-            // 1. Prefer the exact adb.exe binary of an already-running ADB server to prevent version-mismatch daemon restarts
             try
             {
                 foreach (var proc in Process.GetProcessesByName("adb"))
@@ -43,7 +50,6 @@ namespace OdinFlashStudio.Core
                     }
                     catch
                     {
-                        // Ignore permission error if process runs elevated
                     }
                     finally
                     {
@@ -55,7 +61,6 @@ namespace OdinFlashStudio.Core
             {
             }
 
-            // 2. Check standard Android SDK & local paths
             string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string[] candidates =
             {
@@ -71,7 +76,6 @@ namespace OdinFlashStudio.Core
                     return candidate;
             }
 
-            // 3. Search PATH
             string? pathEnv = Environment.GetEnvironmentVariable("PATH");
             if (!string.IsNullOrWhiteSpace(pathEnv))
             {
@@ -92,29 +96,45 @@ namespace OdinFlashStudio.Core
             return "adb.exe";
         }
 
+        private static bool IsTcpPortListening(int port)
+        {
+            try
+            {
+                using var client = new TcpClient();
+                var ar = client.BeginConnect("127.0.0.1", port, null, null);
+                bool ok = ar.AsyncWaitHandle.WaitOne(25);
+                if (ok && client.Connected)
+                {
+                    client.EndConnect(ar);
+                    return true;
+                }
+            }
+            catch
+            {
+            }
+            return false;
+        }
+
         public async Task<List<AdbDeviceRaw>> ListDevicesAsync(CancellationToken ct = default)
         {
-            var result = new List<AdbDeviceRaw>();
+            var bySerial = new Dictionary<string, AdbDeviceRaw>(StringComparer.OrdinalIgnoreCase);
 
-            string output = await RunAdbInternalAsync(5037, "devices -l", 4500, ct);
-            if (!ContainsAnyDeviceLine(output))
+            // Always query primary port 5037
+            string out5037 = await RunAdbInternalAsync(5037, "devices -l", 4500, ct);
+            ParseDevicesOutput(out5037, 5037, bySerial);
+
+            // Only query port 5038 if a secondary ADB server is ALREADY listening (never spawn a competing daemon!)
+            if (IsTcpPortListening(5038))
             {
-                string out5038 = await RunAdbInternalAsync(5038, "devices -l", 3500, ct);
-                if (ContainsAnyDeviceLine(out5038))
-                {
-                    _activeServerPort = 5038;
-                    output = out5038;
-                }
-                else
-                {
-                    _activeServerPort = 5037;
-                }
-            }
-            else
-            {
-                _activeServerPort = 5037;
+                string out5038 = await RunAdbInternalAsync(5038, "devices -l", 3000, ct);
+                ParseDevicesOutput(out5038, 5038, bySerial);
             }
 
+            return new List<AdbDeviceRaw>(bySerial.Values);
+        }
+
+        private void ParseDevicesOutput(string output, int port, Dictionary<string, AdbDeviceRaw> sink)
+        {
             foreach (string rawLine in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 string line = rawLine.Trim();
@@ -136,7 +156,8 @@ namespace OdinFlashStudio.Core
                 var item = new AdbDeviceRaw
                 {
                     Serial = tokens[0],
-                    State = state
+                    State = state,
+                    ServerPort = port
                 };
 
                 for (int i = 2; i < tokens.Length; i++)
@@ -154,10 +175,9 @@ namespace OdinFlashStudio.Core
                     }
                 }
 
-                result.Add(item);
+                _serialToPort[item.Serial] = port;
+                sink[item.Serial] = item;
             }
-
-            return result;
         }
 
         /// <summary>
@@ -165,27 +185,42 @@ namespace OdinFlashStudio.Core
         /// </summary>
         public Task<(bool Success, string Output)> RebootToDownloadBootAsync(string serial, CancellationToken ct = default)
         {
-            return RunDeviceCommandAsync($"-s {QuoteArg(serial)} reboot download", 8000, ct);
+            int port = GetPortForSerial(serial);
+            return RunDeviceCommandOnPortAsync(port, $"-s {QuoteArg(serial)} reboot download", 8000, ct);
         }
 
         public Task<(bool Success, string Output)> RebootNormalAsync(string serial, CancellationToken ct = default)
         {
-            return RunDeviceCommandAsync($"-s {QuoteArg(serial)} reboot", 8000, ct);
+            int port = GetPortForSerial(serial);
+            return RunDeviceCommandOnPortAsync(port, $"-s {QuoteArg(serial)} reboot", 8000, ct);
         }
 
         public Task<(bool Success, string Output)> RebootRecoveryAsync(string serial, CancellationToken ct = default)
         {
-            return RunDeviceCommandAsync($"-s {QuoteArg(serial)} reboot recovery", 8000, ct);
+            int port = GetPortForSerial(serial);
+            return RunDeviceCommandOnPortAsync(port, $"-s {QuoteArg(serial)} reboot recovery", 8000, ct);
         }
 
-        private async Task<(bool Success, string Output)> RunDeviceCommandAsync(string args, int timeoutMs, CancellationToken ct)
+        public Task<(bool Success, string Output)> PushFileAsync(string serial, string localPath, string remotePath, int timeoutMs, CancellationToken ct = default)
+        {
+            int port = GetPortForSerial(serial);
+            return RunDeviceCommandOnPortAsync(port, $"-s {QuoteArg(serial)} push {QuoteArg(localPath)} {QuoteArg(remotePath)}", timeoutMs, ct);
+        }
+
+        public Task<(bool Success, string Output)> ShellAsync(string serial, string shellCmd, int timeoutMs, CancellationToken ct = default)
+        {
+            int port = GetPortForSerial(serial);
+            return RunDeviceCommandOnPortAsync(port, $"-s {QuoteArg(serial)} shell \"{shellCmd}\"", timeoutMs, ct);
+        }
+
+        private async Task<(bool Success, string Output)> RunDeviceCommandOnPortAsync(int port, string args, int timeoutMs, CancellationToken ct)
         {
             try
             {
                 var psi = new ProcessStartInfo
                 {
                     FileName = AdbExePath,
-                    Arguments = $"-P {_activeServerPort} {args}",
+                    Arguments = $"-P {port} {args}",
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
@@ -210,8 +245,9 @@ namespace OdinFlashStudio.Core
             }
             catch (OperationCanceledException)
             {
-                // `adb reboot download` occasionally drops USB before sending exit packet; treat timeout after command dispatch carefully
-                return (true, "Lệnh reboot download đã gửi (kết nối USB đang chuyển chế độ).");
+                if (ct.IsCancellationRequested)
+                    throw;
+                return (true, "Lệnh ADB đã gửi (kết nối USB đang chuyển chế độ).");
             }
             catch (Exception ex)
             {
@@ -221,7 +257,7 @@ namespace OdinFlashStudio.Core
 
         private async Task<string> RunAdbInternalAsync(int port, string args, int timeoutMs, CancellationToken ct)
         {
-            var res = await Task.Run(async () =>
+            return await Task.Run(async () =>
             {
                 try
                 {
@@ -252,26 +288,6 @@ namespace OdinFlashStudio.Core
                     return "ERROR: " + ex.Message;
                 }
             }, ct);
-
-            return res;
-        }
-
-        private static bool ContainsAnyDeviceLine(string text)
-        {
-            if (string.IsNullOrWhiteSpace(text)) return false;
-            foreach (string raw in text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                string line = raw.Trim();
-                if (line.StartsWith("List of devices", StringComparison.OrdinalIgnoreCase) || line.StartsWith("*"))
-                    continue;
-                if (line.Contains("\tdevice") || line.Contains(" device ") ||
-                    line.Contains("\trecovery") || line.Contains(" recovery") ||
-                    line.Contains("\tunauthorized") || line.Contains(" unauthorized"))
-                {
-                    return true;
-                }
-            }
-            return false;
         }
 
         private static string QuoteArg(string value)

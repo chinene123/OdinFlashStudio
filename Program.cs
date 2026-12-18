@@ -117,6 +117,13 @@ namespace OdinFlashStudio
                 string exe2 = odin.PrepareIsolatedEngineFolder(req);
                 sb.AppendLine($"[4] OdinEngineController isolated binary ready & idempotent: {exe2} ({new FileInfo(exe2).Length} bytes)");
 
+                // 4. Test HybridSuperFlasher header & first-chunk decode
+                if (File.Exists(romPath))
+                {
+                    var hyb = HybridSuperFlasher.PrepareHybridCacheAsync(romPath, m => sb.AppendLine("    " + m), default).GetAwaiter().GetResult();
+                    sb.AppendLine($"[5] HybridSuperFlasher ready: {hyb.SuperSlices.Count} slices, baseTar={new FileInfo(hyb.BaseNoSuperTarPath).Length} bytes");
+                }
+
                 sb.AppendLine("SELF-TEST PASSED 100%");
                 File.WriteAllText(reportPath, sb.ToString(), Encoding.UTF8);
                 return 0;

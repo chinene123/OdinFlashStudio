@@ -233,8 +233,8 @@ namespace OdinFlashStudio.Core
                 throw new InvalidDataException("Không đọc được header của super.img!");
 
             uint magic = BitConverter.ToUInt32(shdr, 0);
-            ushort fileHdrSz = BitConverter.ToUInt16(shdr, 6);
-            ushort chunkHdrSz = BitConverter.ToUInt16(shdr, 8);
+            ushort fileHdrSz = BitConverter.ToUInt16(shdr, 8);
+            ushort chunkHdrSz = BitConverter.ToUInt16(shdr, 10);
             uint blkSz = BitConverter.ToUInt32(shdr, 12);
             uint totalChunks = BitConverter.ToUInt32(shdr, 20);
 
@@ -359,7 +359,7 @@ namespace OdinFlashStudio.Core
                     }
                     else
                     {
-                        throw new InvalidDataException($"Loại chunk sparse không xác định: 0x{ctype:X4}");
+                        throw new InvalidDataException($"Loại chunk sparse không xác định: 0x{ctype:X4} tại ci={ci}/{totalChunks}, curBlk={curBlk}, activeBytes={activeBytes}, superLen={length}");
                     }
                 }
 

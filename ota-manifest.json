@@ -1,10 +1,10 @@
 ﻿{
-    "version":  "1.0.4",
-    "title":  "OdinFlashStudio v1.0.4",
-    "publishedAt":  "2026-12-18 07:17",
-    "downloadUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/download/v1.0.4/OdinFlashStudio-win-x64.zip",
-    "releasePageUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/tag/v1.0.4",
-    "sizeBytes":  2859307,
-    "sha256":  "41fdeb31778ad8295d8e61c869c3f92f36d7d904c078d73f66698aeadff8cbaf",
-    "changelog":  "Tích hợp Chế độ Hybrid 2-Giai Đoạn (Odin Base 6s + Recovery Super adb push tốc độ cao) trị dứt điểm lô main Box A51 Revision 8 bị treo SBOOT ở mốc 12% super.img, và gộp đồng thời thiết bị trên cả 2 cổng ADB server (5037 + 5038)."
+    "version":  "1.0.5",
+    "title":  "OdinFlashStudio v1.0.5",
+    "publishedAt":  "2026-12-18 07:28",
+    "downloadUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/download/v1.0.5/OdinFlashStudio-win-x64.zip",
+    "releasePageUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/tag/v1.0.5",
+    "sizeBytes":  2859595,
+    "sha256":  "d9682d47daf60d9fc39b8b3fdf77539f3089e04a8796bfb7b89c747382cc3fc0",
+    "changelog":  "Sửa lỗi đọc lệch 2 byte offset header Android Sparse (offset 8/10) khi tách 29 lát cắt super.img.lz4 trong Chế độ Hybrid."
 }

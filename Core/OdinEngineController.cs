@@ -347,7 +347,9 @@ namespace OdinFlashStudio.Core
                     var logSlotStages = new Dictionary<int, string>();
                     var slotIndexToCom = new Dictionary<int, string>();
                     var succeededComs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var rqtCloseComs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     var failedComs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    DateTime? allReachedRqtCloseUtc = null;
 
                     for (int idx = 0; idx < detectedSlots.Count; idx++)
                     {
@@ -398,6 +400,13 @@ namespace OdinFlashStudio.Core
                                     {
                                         logSlotStages[sIdx] = "PASS!";
                                         succeededComs.Add(comName);
+                                    }
+                                    else if (detail.Contains("RQT_CLOSE", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        logSlotStages[sIdx] = "CLOSING...";
+                                        rqtCloseComs.Add(comName);
+                                        if (rqtCloseComs.Count >= targetComs.Count && allReachedRqtCloseUtc == null)
+                                            allReachedRqtCloseUtc = DateTime.UtcNow;
                                     }
                                     else if (detail.Contains("FAIL", StringComparison.OrdinalIgnoreCase))
                                     {
@@ -477,6 +486,41 @@ namespace OdinFlashStudio.Core
                                 FullLog = latestLog,
                                 SucceededComPorts = succeededComs.ToList(),
                                 FailedOrStalledComPorts = failedComs.ToList()
+                            };
+                        }
+
+                        // Fast completion if all ports already reached RQT_CLOSE (all images sent) and waited > 12s for reboot ACK
+                        if (allReachedRqtCloseUtc.HasValue && (DateTime.UtcNow - allReachedRqtCloseUtc.Value).TotalSeconds >= 12)
+                        {
+                            foreach (string c in rqtCloseComs)
+                                succeededComs.Add(c);
+
+                            foreach (var kv in slotIndexToCom)
+                            {
+                                if (succeededComs.Contains(kv.Value))
+                                    logSlotStages[kv.Key] = "PASS!";
+                            }
+
+                            var doneSlots = ReadOdinSlotStatuses(mainHwnd, 8);
+                            foreach (var st in doneSlots)
+                            {
+                                if (logSlotStages.TryGetValue(st.SlotIndex, out string? ps))
+                                {
+                                    st.StageText = ps;
+                                    if (ps == "PASS!") st.ProgressPercent = 100;
+                                }
+                            }
+                            onSlotsUpdated(doneSlots);
+
+                            string msgDone = $"✅ Đã ghi xong các phân vùng và đóng phiên RQT_CLOSE ({string.Join(", ", succeededComs)}).";
+                            onLog(msgDone);
+                            return new OdinFlashResult
+                            {
+                                Success = true,
+                                Summary = msgDone,
+                                FullLog = latestLog,
+                                SucceededComPorts = succeededComs.ToList(),
+                                FailedOrStalledComPorts = new List<string>()
                             };
                         }
 

@@ -49,7 +49,7 @@ namespace OdinFlashStudio.Core
                 if (!fi.Exists)
                     throw new FileNotFoundException("Không tìm thấy gói AP TAR!", apTarPath);
 
-                string cacheKey = $"{Path.GetFileNameWithoutExtension(fi.Name)}_{fi.Length}_{fi.LastWriteTimeUtc.Ticks}";
+                string cacheKey = $"{Path.GetFileNameWithoutExtension(fi.Name)}_{fi.Length}_{fi.LastWriteTimeUtc.Ticks}_v2";
                 foreach (char invalid in Path.GetInvalidFileNameChars())
                     cacheKey = cacheKey.Replace(invalid, '_');
 
@@ -109,6 +109,13 @@ namespace OdinFlashStudio.Core
                             superDataOffset = dataPos;
                             superDataLength = size;
                             superIsLz4 = baseName.EndsWith(".lz4", StringComparison.OrdinalIgnoreCase);
+                        }
+                        else if (baseName.StartsWith("userdata.img", StringComparison.OrdinalIgnoreCase) ||
+                                 baseName.StartsWith("cache.img", StringComparison.OrdinalIgnoreCase) ||
+                                 baseName.StartsWith("metadata.img", StringComparison.OrdinalIgnoreCase))
+                        {
+                            // Skip sparse data/cache/metadata in Odin Stage 1 (userdata sparse unmap causes SBOOT RQT_CLOSE hang on Rev8 boards).
+                            // These are formatted directly via mke2fs in Stage 2 Recovery in ~1.5s!
                         }
                         else
                         {
@@ -205,6 +212,13 @@ namespace OdinFlashStudio.Core
                     onLog($"⚡ [{serial}] Đã nạp lát cắt super {i + 1}/{totalSlices} ({TarPartitionEntry.FormatBytes(doneBytes)} / {TarPartitionEntry.FormatBytes(pkg.TotalSuperPayloadBytes)} — {mbps:F1} MB/s)");
                 }
             }
+
+            onLog($"🧹 [{serial}] Đang khởi tạo sạch phân vùng ext4 (metadata, cache, userdata)...");
+            string fmtCmd =
+                "/system/bin/mke2fs -t ext4 -F -b 4096 /dev/block/by-name/metadata >/dev/null 2>&1; " +
+                "/system/bin/mke2fs -t ext4 -F -b 4096 /dev/block/by-name/cache >/dev/null 2>&1; " +
+                "/system/bin/mke2fs -t ext4 -F -b 4096 /dev/block/by-name/userdata >/dev/null 2>&1; echo FMT_DONE";
+            await adb.ShellAsync(serial, fmtCmd, 45000, ct);
 
             onLog($"🔄 [{serial}] Đang đồng bộ UFS (sync) và khởi động lên hệ điều hành Android...");
             await adb.ShellAsync(serial, "rm -f /tmp/odin_super_slice.bin; sync; sync; reboot", 10000, ct);

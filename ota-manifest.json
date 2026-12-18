@@ -1,10 +1,10 @@
 ﻿{
-    "version":  "1.0.5",
-    "title":  "OdinFlashStudio v1.0.5",
-    "publishedAt":  "2026-12-18 07:28",
-    "downloadUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/download/v1.0.5/OdinFlashStudio-win-x64.zip",
-    "releasePageUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/tag/v1.0.5",
-    "sizeBytes":  2859595,
-    "sha256":  "d9682d47daf60d9fc39b8b3fdf77539f3089e04a8796bfb7b89c747382cc3fc0",
-    "changelog":  "Sửa lỗi đọc lệch 2 byte offset header Android Sparse (offset 8/10) khi tách 29 lát cắt super.img.lz4 trong Chế độ Hybrid."
+    "version":  "1.0.6",
+    "title":  "OdinFlashStudio v1.0.6",
+    "publishedAt":  "2026-12-18 07:48",
+    "downloadUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/download/v1.0.6/OdinFlashStudio-win-x64.zip",
+    "releasePageUrl":  "https://github.com/chinene123/OdinFlashStudio/releases/tag/v1.0.6",
+    "sizeBytes":  2860522,
+    "sha256":  "4dcba39571afefcca29945055aa037cda748ec5d51d55bab45957bf181124b09",
+    "changelog":  "Sửa triệt để lỗi treo ở bước RQT_CLOSE !! của Giai đoạn 1 Hybrid: tách userdata/cache/metadata ra khỏi gói Base Odin (chuyển sang format ext4 trực tiếp 1.5s trong Recovery cùng 29 lát cắt super.img) và bổ sung tự vượt qua RQT_CLOSE sau 12s."
 }

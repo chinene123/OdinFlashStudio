@@ -23,6 +23,38 @@ namespace OdinFlashStudio
                 return RunOtaLiveTest();
             }
 
+            int recIdx = Array.FindIndex(args, a => a.Equals("--flash-recovery", StringComparison.OrdinalIgnoreCase));
+            if (recIdx >= 0 && recIdx + 1 < args.Length)
+            {
+                string targetSerial = args[recIdx + 1];
+                string tarPath = args.Length > recIdx + 2
+                    ? args[recIdx + 2]
+                    : @"D:\ROM_MK\Shi_2.0.0\ShiChanger-a51-11.0-Shi2.0.0-odin.tar";
+                string logFile = Path.Combine(AppContext.BaseDirectory, $"hybrid_{targetSerial}.log");
+                try
+                {
+                    var adb = new AdbService();
+                    adb.ListDevicesAsync().GetAwaiter().GetResult();
+                    var pkg = HybridSuperFlasher.PrepareHybridCacheAsync(
+                        tarPath,
+                        m => File.AppendAllText(logFile, m + Environment.NewLine),
+                        default).GetAwaiter().GetResult();
+                    HybridSuperFlasher.FlashSuperInRecoveryAsync(
+                        adb,
+                        targetSerial,
+                        pkg,
+                        m => File.AppendAllText(logFile, m + Environment.NewLine),
+                        (_, _) => { },
+                        default).GetAwaiter().GetResult();
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    File.AppendAllText(logFile, "ERROR: " + ex + Environment.NewLine);
+                    return 1;
+                }
+            }
+
             int capIdx = Array.FindIndex(args, a => a.Equals("--capture-ui", StringComparison.OrdinalIgnoreCase));
             if (capIdx >= 0 && capIdx + 1 < args.Length)
             {
